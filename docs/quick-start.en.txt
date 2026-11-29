@@ -1,4 +1,4 @@
-PBZ Editor 0.3.1 — Start here
+PBZ Editor 0.4.0 — Start here
 简体中文: START-HERE.txt
 
 1. Extract the complete archive. Keep the EXE and _internal folder together.
@@ -8,6 +8,7 @@ PBZ Editor 0.3.1 — Start here
 5. Switch 简体中文 / English at the top. Backups are created before saving; use Backups to view or restore them.
 
 If the save file changed, exit the game and choose Reload save. Once it opens, make your changes again using the updated progress.
+Open Map collection from the toolbar to check for gaps. Choose one region or All maps, review the results and select Fill and save.
 
 Runs on Windows x64. Steam build 26266538 is the tested reference; updates are checked automatically.
 Incompatible categories become read-only. Search and category browsing work without maps. Unverifiable saves are not written.

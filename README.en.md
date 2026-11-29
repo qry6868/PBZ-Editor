@@ -10,9 +10,9 @@ This started with one missed item: **Arrowward**.
 
 The plan was to get it back. That grew into a small editor with item search, map filters and icons from the game. Find something, add it to your inventory, adjust its quantity or upgrade level, then save. You can recover a missed piece of gear or try another weapon without leaving the window.
 
-**[Download the Windows app](https://github.com/qry6868/PBZ-Editor/releases/download/v0.3.1/PBZ-Editor-0.3.1-windows-x64.zip)** · [Release notes and checksums](https://github.com/qry6868/PBZ-Editor/releases/tag/v0.3.1)
+**[Download the Windows app](https://github.com/qry6868/PBZ-Editor/releases/download/v0.4.0/PBZ-Editor-0.4.0-windows-x64.zip)** · [Release notes and checksums](https://github.com/qry6868/PBZ-Editor/releases/tag/v0.4.0)
 
-The current release is **v0.3.1 preview** for Windows x64. After a game update, the editor checks the save and item data automatically. Features that pass the checks remain available. Steam build **26266538** is the reference environment.
+The current release is **v0.4.0 preview** for Windows x64. This version adds map collection scans and batch repair. Steam build **26266538** is the reference environment for inventory editing. The editor checks compatibility after game updates.
 
 ## A quick look
 
@@ -32,7 +32,7 @@ These are captures of the actual app using a generated demo inventory. The file 
 
 ## Give it a try
 
-1. Download `PBZ-Editor-0.3.1-windows-x64.zip`, **extract the whole archive**, and exit the game to the desktop.
+1. Download `PBZ-Editor-0.4.0-windows-x64.zip`, **extract the whole archive**, and exit the game to the desktop.
 2. Run `PBZ-Editor.exe`. It usually finds the game and save for you. If it doesn't, choose them manually; if several accounts appear, pick your own progress.
 3. Search the item library by name, or browse by category and map. Select an item and click **Add to inventory**.
 4. Adjust its quantity or level on the right, then click **Save changes** in the top corner.
@@ -42,6 +42,12 @@ No Python installation or manual DLL setup needed. The first launch takes a litt
 Switch between **简体中文 / English** at the top. Pending edits stay with you, and the app remembers your language next time.
 
 If the editor says the save file changed, exit the game and choose **Reload save**. Once it opens, check the selected progress and make your changes again. Choose **Keep current edits** if you want to review your draft first.
+
+## Map collection
+
+Select a save slot and open **Map collection** from the toolbar. Review the eight regions that count toward map collection in the game. Choose one region or **All maps**, then use **Fill and save** to repair eligible entries with one automatic backup.
+
+Blackstone and Sha-Chi Amber repairs update the pickup records and preserve their inventory quantities. Bells, challenges and entries that require further verification appear under **Entries requiring other action**. Batch saving and rescanning were verified with an isolated Steam build **26936481** save. [Validation scope and limits](docs/validation.en.md)
 
 ## What you can edit
 

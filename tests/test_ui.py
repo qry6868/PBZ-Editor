@@ -395,6 +395,51 @@ def test_failed_reload_keeps_edits(opened, monkeypatch):
     assert opened.session is session and opened.pending[0]['quantity'] == 6
     assert session.save_path.read_bytes() == b'invalid replacement'
 
+
+def test_map_collection_button_scans_selected_slot_and_can_fill(opened, monkeypatch):
+    from pbz_editor import map_collection
+
+    opened.slot_combo.setCurrentIndex(opened.slot_combo.findData('ManualSave1'))
+    calls = []
+    source_hash = opened.session.source_sha256
+
+    def scan(session, slot, catalog):
+        calls.append(('scan', session, slot, catalog))
+        pangzhen = {'totals': {'blackstone': [11, 12]},
+                    'fixable': [('blackstone', 'HouJie', 'drop-point')], 'unresolved': []}
+        mountain = {'totals': {'blackstone': [1, 1]}, 'fixable': [], 'unresolved': []}
+        return {'scopes': {None: pangzhen, 'pangzhen': pangzhen, 'duanhunshan': mountain},
+                'source_sha256': source_hash, 'current_region': 'pangzhen'}
+
+    def fill(session, slot, catalog, scope, expected):
+        calls.append(('fill', session, slot, catalog, scope, expected))
+        return {'operation_count': 1}
+
+    exec_dialog = ui.QDialog.exec
+
+    def choose_fill(dialog):
+        combo = dialog.findChild(ui.QComboBox, 'collectionScope')
+        results = dialog.findChild(ui.QPlainTextEdit)
+        button = next(b for b in dialog.findChildren(ui.QPushButton) if b.text() == '补齐并保存')
+        assert combo.count() == 3 and combo.currentData() == 'pangzhen'
+        assert '11/12' in results.toPlainText() and button.isEnabled()
+        combo.setCurrentIndex(combo.findData('duanhunshan'))
+        assert '1/1' in results.toPlainText() and not button.isEnabled()
+        combo.setCurrentIndex(0)
+        assert 'pangzhen   11/12' in results.toPlainText() and button.isEnabled()
+        QTimer.singleShot(0, button.click)
+        return exec_dialog(dialog)
+
+    monkeypatch.setattr(map_collection, 'scan_collection', scan)
+    monkeypatch.setattr(map_collection, 'apply_collection', fill)
+    monkeypatch.setattr(ui.QDialog, 'exec', choose_fill)
+    assert opened.map_collection_button.isVisible() and opened.map_collection_button.isEnabled()
+    QTest.mouseClick(opened.map_collection_button, Qt.MouseButton.LeftButton)
+    wait(opened)
+    assert calls == [('scan', opened.session, 'ManualSave1', opened.catalog),
+                     ('fill', opened.session, 'ManualSave1', opened.catalog, None, source_hash)]
+    assert '已补齐 1 项地图收集' in opened.status.text()
+
 def test_new_medicine_replacement_is_visible_and_undoable(opened):
     choose(opened, 'Medicine_Recover')
     opened.add_selected()

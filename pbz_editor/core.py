@@ -890,6 +890,9 @@ class SaveSession:
 
     def _candidate(self, slot: str, operations: list[dict], compression="preserve"):
         replacements,changes = self._edit_plan(slot,operations)
+        return self._encode_checked(replacements, compression), changes
+
+    def _encode_checked(self, replacements, compression="preserve"):
         candidate = self.container.encode(self.entries, replacements, compression) if replacements else self.source
         checked = self.container.decode(candidate)
         if len(checked) != len(self.entries):
@@ -899,7 +902,7 @@ class SaveSession:
                 raise EditorError("写出校验失败。")
             if before["name"] not in replacements and (before["raw"] != after["raw"] or before["block"] != after["block"]):
                 raise EditorError("非目标存档槽发生变化，已取消写入。")
-        return candidate, changes
+        return candidate
 
     def preview(self, slot: str, operations: list[dict]) -> dict:
         replacements,changes = self._edit_plan(slot,operations)
@@ -984,10 +987,13 @@ class SaveSession:
                 "operation_count": len(changes), 'affected_slots':list(dict.fromkeys(c['slot'] for c in changes)), "file_verified": True, "game_runtime_verified": False}
 
     def apply(self, slot: str, operations: list[dict], compression="preserve") -> dict:
+        return self._apply_candidate(slot, lambda: self._candidate(slot, operations, compression))
+
+    def _apply_candidate(self, slot, make_candidate, *, running_message=None):
         if _game_processes(self.game_dir):
-            raise EditorError("游戏仍在运行。请完全退出游戏到桌面，再点击保存存档。")
+            raise EditorError(running_message or "游戏仍在运行。请完全退出游戏到桌面，再点击保存存档。")
         self._check_source()
-        candidate, changes = self._candidate(slot, operations, compression)
+        candidate, changes = make_candidate()
         if candidate == self.source:
             return {"destination": str(self.save_path), "backup_path": None, "sha256": self.source_sha256,
                     "slot": slot, "operation_count": 0, "file_verified": True, "game_runtime_verified": False}

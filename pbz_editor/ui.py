@@ -93,6 +93,9 @@ class EditorWindow(QMainWindow):
         self.backups_button = button(tr('备份'), self.show_backups)
         self.backups_button.setObjectName('quiet')
         h.addWidget(self.backups_button)
+        self.map_collection_button = button(tr('地图收集'), self.scan_map_collection)
+        self.map_collection_button.setToolTip(tr('扫描当前进度槽的地图收集'))
+        h.addWidget(self.map_collection_button)
         self.more_button = QPushButton(tr('更多'))
         self.more_button.setObjectName('quiet')
         self.more_menu = QMenu(self)
@@ -1079,6 +1082,7 @@ class EditorWindow(QMainWindow):
             self.changes_label.style().unpolish(self.changes_label)
             self.changes_label.style().polish(self.changes_label)
         self.apply_button.setEnabled(ready and bool(count))
+        self.map_collection_button.setEnabled(ready and self.catalog is not None)
         self.undo_button.setEnabled(ready and bool(self.draft.history or self._typing))
         item = self.selected_item
         present = bool(item and item_key(item) in self.owned and item['category'] in UNIQUE | {'medicine'})
@@ -1174,6 +1178,104 @@ class EditorWindow(QMainWindow):
             session, slot = self.session, self.slot_name()
             self.run_task(tr('正在导出背包副本…'), lambda: session.export(slot, operations, path),
                           lambda result: self.status.setText(tr('副本已导出，当前源文件未写入。')))
+
+    def scan_map_collection(self):
+        if self.busy or not self.draft or not self.catalog:
+            return
+        from .map_collection import scan_collection
+
+        def start():
+            session, slot, catalog = self.session, self.slot_name(), self.catalog
+            self.run_task(tr('正在扫描地图收集…'), lambda: scan_collection(session, slot, catalog),
+                          lambda report: self._show_map_collection(session, slot, catalog, report))
+
+        self._resolve_changes(start)
+
+    def _show_map_collection(self, session, slot, catalog, report):
+        from .map_collection import apply_collection
+        names = {'bells': tr('铃铛'), 'weapons': tr('武器及影之武装'), 'equipment': tr('饰品及药瓶'),
+                 'challenges': tr('挑战地点'), 'amber': tr('杀气琥珀碎片'), 'blackstone': tr('黑石碎片'),
+                 'flowers': tr('记忆之花')}
+        definitions = catalog.metadata.get('region_definitions', [])
+        maps = {region['id'].casefold(): (region.get('name_en') or region['name']) if language() == 'en-US' else region['name']
+                for region in definitions}
+        maps['houjie'] = tr('后街')
+        scopes = report['scopes']
+        order = {region['id'].casefold(): i for i, region in enumerate(definitions)}
+        regions = sorted((key for key in scopes if key is not None), key=lambda key: (order.get(key, len(order)), key))
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr('地图收集'))
+        dialog.resize(620, 530)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label(tr('当前进度槽 {0}', slot), 'section'))
+        selector = QComboBox()
+        selector.setObjectName('collectionScope')
+        selector.setAccessibleName(tr('收集范围'))
+        selector.addItem(tr('全部地图'), None)
+        for scope in regions:
+            selector.addItem(maps.get(scope, scope), scope)
+        selector.setCurrentIndex(max(0, selector.findData(report['current_region'])))
+        layout.addWidget(selector)
+        summary = label('', 'muted', True)
+        layout.addWidget(summary)
+        results = QPlainTextEdit()
+        results.setReadOnly(True)
+        results.setAccessibleName(tr('收集扫描结果'))
+        layout.addWidget(results, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        close = button(tr('关闭'), dialog.reject)
+        close.setDefault(True)
+        row.addWidget(close)
+        fill = button(tr('补齐并保存'), dialog.accept, True)
+        fill.setAutoDefault(False)
+        row.addWidget(fill)
+        layout.addLayout(row)
+
+        def details(heading, points):
+            rows = []
+            for bucket, map_id, ident in points:
+                item = catalog.get(ident)
+                name = localized_item(item)['name'] if item else ident
+                rows.append(f'{names[bucket]} · {maps.get(map_id.casefold(), map_id)} · {name}')
+            return heading + '\n' + '\n'.join(rows)
+
+        def update_scope():
+            scope = selector.currentData()
+            selected = scopes[scope]
+            fixable, unresolved = selected['fixable'], selected['unresolved']
+            if scope is None:
+                counts = []
+                for region in regions:
+                    totals = scopes[region]['totals'].values()
+                    current, total = map(sum, zip(*totals))
+                    counts.append(f'{maps.get(region, region)}   {current}/{total}')
+            else:
+                counts = [f'{names[key]}   {current}/{total}' for key, (current, total) in selected['totals'].items()]
+            messages, blocks = [], ['\n'.join(counts)]
+            if fixable:
+                messages.append(tr('可补齐 {0} 项。碎片只补地图领取记录，背包数量保持原样。', len(fixable)))
+                blocks.append(details(tr('可补齐的项目'), fixable))
+            if unresolved:
+                messages.append(tr('有 {0} 项需在游戏里处理，或当前存档暂不支持自动补齐。', len(unresolved)))
+                blocks.append(details(tr('需另行处理的项目'), unresolved))
+            summary.setText('\n'.join(messages) if messages else tr('所选地图收集已齐全。'))
+            results.setPlainText('\n\n'.join(blocks))
+            fill.setEnabled(bool(fixable))
+
+        selector.currentIndexChanged.connect(update_scope)
+        update_scope()
+        self.status.setText(tr('地图收集已扫描。'))
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            scope = selector.currentData()
+
+            def saved(result):
+                self._new_draft(slot)
+                self.status.setText(tr('已补齐 {0} 项地图收集，已自动备份。', result['operation_count']))
+
+            self.run_task(tr('正在补齐地图收集并保存…'),
+                          lambda: apply_collection(session, slot, catalog, scope, report['source_sha256']),
+                          saved, on_error=self._offer_save_reload)
 
     def advanced_add(self):
         if not self.draft:

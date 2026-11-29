@@ -5,9 +5,9 @@ from .resources_reader import Reader,name_batch
 def u32(b, p): return struct.unpack_from('<I', b, p)[0]
 
 
-def fname(b, p, names):
+def fname(b, p, names, max_number=1_000_000):
     index, number = struct.unpack_from('<II', b, p)
-    if index >= len(names) or number > 1000000: raise ValueError('FName invalid')
+    if index >= len(names) or number > max_number: raise ValueError('FName invalid')
     return names[index] + (f'_{number - 1}' if number else ''), p + 8
 
 
@@ -48,6 +48,31 @@ def debug_map(b, p, names):
             off = p; ident, p = fname(b, p, names); values.append((ident, off))
         result.append((mapid, start, values))
     return result, p
+
+
+def read_map_groups(data):
+    names, _ = name_batch(data)
+    _, _, pos = header(data, u32(data, 4))
+    count = u32(data, pos + 4)
+    if u32(data, pos) or not 1 <= count <= 30:
+        raise ValueError('Invalid map groups')
+    pos += 8
+    groups = {}
+    for _ in range(count):
+        parent, pos = fname(data, pos, names)
+        fields, zeros, pos = header(data, pos)
+        length = u32(data, pos)
+        if fields != [0] or zeros or parent in groups or length > 30:
+            raise ValueError('Invalid map group')
+        pos += 4
+        children = []
+        for _ in range(length):
+            child, pos = fname(data, pos, names)
+            children.append(child)
+        groups[parent] = children
+    if pos != len(data) - 4:
+        raise ValueError('Invalid map group boundary')
+    return groups
 
 
 def build_regions(assets, loc, catalog_data, group_script_text, english=None):
@@ -112,17 +137,7 @@ def build_regions(assets, loc, catalog_data, group_script_text, english=None):
     assert len(rows) == declared
 
     # Official big-map/sub-map relation; merge only if names are also equal.
-    ab = assets['DA_MapIDAsset']; an, _ = name_batch(ab)
-    _, _, ap = header(ab, u32(ab, 4)); assert u32(ab, ap) == 0
-    n = u32(ab, ap + 4); ap += 8; groups = {}
-    for _ in range(n):
-        parent, ap = fname(ab, ap, an); fields, zeros, ap = header(ab, ap)
-        assert fields == [0] and not zeros
-        length = u32(ab, ap); ap += 4; children = []
-        for _ in range(length):
-            child, ap = fname(ab, ap, an); children.append(child)
-        groups[parent] = children
-    assert ap == len(ab) - 4
+    groups = read_map_groups(assets['DA_MapIDAsset'])
     canonical = {ident: ident for ident in native_ids}
     for parent, children in groups.items():
         parent_native = next((i for i in native_ids if i.casefold() == parent.casefold()), None)
