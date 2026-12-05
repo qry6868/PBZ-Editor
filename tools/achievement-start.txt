@@ -1,0 +1,13 @@
+影之刃零 Steam 成就工具
+
+完整解压 ZIP，打开 PBZ-Achievements.exe。程序依赖同目录下的 _internal 文件夹。
+
+1. 打开并登录 Steam，确认账号能在 Steam 库里正常启动游戏。
+2. 点击“检查成就”。如果没有找到游戏，先点“选择目录”选中游戏安装文件夹。
+3. 默认会勾选全部缺项。可以取消勾选暂时不想解锁的成就。
+4. 点击“解锁所选”，确认账号和数量，等 Steam 回传结果。
+
+工具操作的是 Steam 成就记录。成就名称使用 Steam 返回的语言。游戏存档、地图进度、道具和任务状态由游戏单独记录。
+
+在项目目录运行 python -m pbz_editor.achievement_app 可以从源码启动。
+在项目目录运行 powershell -File tools/build_achievements.ps1 可以打包 Windows 版。
