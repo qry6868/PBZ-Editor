@@ -2,6 +2,8 @@
 
 [简体中文](validation.zh-CN.md)
 
+For v0.5.0 on Steam build **26936481**, two isolated saves passed addition, upgrade, file readback and backup restoration checks covering 33 main weapon and 27 phantom weapon entries. Untouched slot ciphertext matched. Simulated updates covered patch precedence and the new item filter. The integrated dialog read 66 Steam achievements. Batch unlocking used mock data. Individual in-game weapon behavior remains unverified.
+
 Steam build **26266538** is the reference environment. Since v0.3.0, the editor checks file compatibility after game updates. Tests use synthetic data and isolated copies. No player saves, private raw reports or private screenshots are published. README screenshots use generated demo inventories.
 
 | Area | Evidence and boundary |

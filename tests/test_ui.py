@@ -92,6 +92,39 @@ def test_default_library_has_no_per_row_inputs_and_requires_save(window):
     assert all(window.item_table.cellWidget(r, c) is None for r in range(7) for c in range(3))
 
 
+def test_achievements_share_game_folder_and_preserve_draft(opened, monkeypatch):
+    from pbz_editor import achievement_app
+    choose(opened, 'Material')
+    opened.add_selected()
+    pending = opened.pending
+    assert pending
+    scans = []
+    monkeypatch.setattr(achievement_app.AchievementWindow, '_scan',
+                        lambda dialog: scans.append(dialog.game_dir))
+    monkeypatch.setattr(achievement_app.AchievementWindow, 'exec', lambda dialog: dialog.reject())
+    opened.achievements_button.click()
+    assert scans == [opened.session.game_dir]
+    assert opened.pending == pending
+    assert opened.session.save_path.read_bytes() == opened.session.source
+
+
+def test_new_items_can_be_filtered_and_found_by_native_name(window, tmp_path):
+    items = [dict(item) for item in ITEMS]
+    weapon = next(item for item in items if item['category'] == 'weapon')
+    weapon.update(new_since_update=True, row_name='武器原名')
+    path = tmp_path / 'updated.json'
+    path.write_text(json.dumps({'items': items}), encoding='utf8')
+    window.load_catalog(path)
+    assert not window.new_items_only.isHidden()
+    window.new_items_only.click()
+    assert [item['id'] for item in window.visible_items] == [weapon['id']]
+    window.search.setText('武器原名')
+    assert len(window.visible_items) == 1
+    window.language_combo.setCurrentIndex(window.language_combo.findData('en-US'))
+    assert window.new_items_only.isChecked() and len(window.visible_items) == 1
+    window.language_combo.setCurrentIndex(window.language_combo.findData('zh-CN'))
+
+
 def test_sidebar_click_and_keyboard_filter_the_catalog(window):
     row = next(r for r in range(window.category_list.count())
                if window.category_list.item(r).data(Qt.ItemDataRole.UserRole) == 'phantom')

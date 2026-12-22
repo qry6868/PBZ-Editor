@@ -9,7 +9,7 @@ import threading
 import uuid
 from .catalog_builder import build_catalog
 from .region_builder import build_regions
-from .resources_reader import IoStore, localization
+from .resources_reader import IoStore, localization, open_archive
 from .pak_reader import PakReader
 from .compatibility import executable_path
 from .catalog import Catalog
@@ -59,6 +59,29 @@ def prepared_catalog(game, root):
         return None
 
 
+def mark_new_items(catalog, directory):
+    """Compare only verified, previously readable categories. Never copy item data forward."""
+    try:
+        manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf8'))
+        raw = (directory / 'catalog.json').read_bytes()
+        if sha(raw) != manifest['files']['catalog.json']:
+            return
+        previous = json.loads(raw)
+        old_categories = set(previous['available_categories'])
+        old = {(item['category'], item['id'].casefold()): item for item in previous['items']}
+        same_tables = {entry['category']: entry['sha256'] for entry in previous['sources']} == {
+            entry['category']: entry['sha256'] for entry in catalog['sources']}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return
+    for item in catalog['items']:
+        category = item['category']
+        if category not in old_categories or not item['supported']:
+            continue
+        prior = old.get((category, item['id'].casefold()))
+        if prior is None or (same_tables and prior.get('new_since_update')):
+            item['new_since_update'] = True
+
+
 def prepare_data(game, root, progress=None, cancel=None):
     from .core import OodleCodec
     game, root = Path(game), Path(root)
@@ -81,7 +104,7 @@ def prepare_data(game, root, progress=None, cancel=None):
     pak = None
     locs = {}
     try:
-        pak = PakReader(game/'ProjectPBZ/Content/Paks/ProjectPBZ-Windows.pak', codec)
+        pak = open_archive(PakReader, game/'ProjectPBZ/Content/Paks/ProjectPBZ-Windows.pak', codec)
     except (ValueError, OSError, struct.error):
         warnings.append('游戏文字暂不可用，物品将显示原始名称。')
     for lang in ('zh-Hans', 'en-US'):
@@ -92,7 +115,7 @@ def prepare_data(game, root, progress=None, cancel=None):
             warnings.append('部分游戏文字暂不可用，保留原始名称。')
     step('正在生成物品目录…')
     try:
-        store = IoStore(game/'ProjectPBZ/Content/Paks/ProjectPBZ-Windows.utoc', codec)
+        store = open_archive(IoStore, game/'ProjectPBZ/Content/Paks/ProjectPBZ-Windows.utoc', codec)
     except (ValueError, IndexError, KeyError, struct.error, OSError):
         store = None
     if store:
@@ -120,6 +143,7 @@ def prepare_data(game, root, progress=None, cancel=None):
     # not mistaken for a valid cache on the next run.
     target = root/'data'
     target.mkdir(parents=True, exist_ok=True)
+    mark_new_items(catalog, target)
     files = {}
     for name, value in [('catalog.json', catalog), ('regions.json', regions)]:
         raw = json.dumps(value, ensure_ascii=False, indent=2).encode('utf8')

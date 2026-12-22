@@ -53,6 +53,7 @@ class PakReader:
             raise ValueError('Pak directory index is absent')
         d = Reader(directory)
         self.files = {}
+        self.deleted = set()
         dirs = d.u32()
         if dirs > self.count + 1:
             raise ValueError('Pak directory count exceeds bounds')
@@ -62,11 +63,12 @@ class PakReader:
                 raise ValueError('Pak file count exceeds bounds')
             for _ in range(count):
                 name, encoded_offset = d.fstring(), d.i32()
+                full = (prefix.lstrip('/') + name).casefold()
                 if encoded_offset == -2147483648:
+                    self.deleted.add(full)
                     continue
                 if not 0 <= encoded_offset < len(self.encoded):
                     raise ValueError('Invalid encoded Pak entry')
-                full = (prefix.lstrip('/') + name).casefold()
                 if full in self.files:
                     raise ValueError('Duplicate Pak path')
                 self.files[full] = encoded_offset

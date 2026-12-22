@@ -4,15 +4,15 @@
 
 [![Windows build](https://github.com/qry6868/PBZ-Editor/actions/workflows/build.yml/badge.svg)](https://github.com/qry6868/PBZ-Editor/actions/workflows/build.yml)
 
-Offline Windows save editor · Free and open source (MIT) · Chinese / English
+Windows save editor, map collection and Steam achievements · Free and open source (MIT) · Chinese / English
 
 This started with one missed item: **Arrowward**.
 
 The plan was to get it back. That grew into a small editor with item search, map filters and icons from the game. Find something, add it to your inventory, adjust its quantity or upgrade level, then save. You can recover a missed piece of gear or try another weapon without leaving the window.
 
-**[Download the Windows app](https://github.com/qry6868/PBZ-Editor/releases/download/v0.4.0/PBZ-Editor-0.4.0-windows-x64.zip)** · [Release notes and checksums](https://github.com/qry6868/PBZ-Editor/releases/tag/v0.4.0)
+**[Windows downloads, release notes and checksums](https://github.com/qry6868/PBZ-Editor/releases)**
 
-The current release is **v0.4.0 preview** for Windows x64. This version adds map collection scans and batch repair. Steam build **26266538** is the reference environment for inventory editing. The editor checks compatibility after game updates.
+**v0.5.0** brings Steam achievements into the editor and fixes read-only weapon categories in saves that omit base weapon grades. After a game update, the editor compares the new item tables with the previous catalog on your computer. When it detects additions, select **New items only** in the sidebar.
 
 ## A quick look
 
@@ -32,7 +32,7 @@ These are captures of the actual app using a generated demo inventory. The file 
 
 ## Give it a try
 
-1. Download `PBZ-Editor-0.4.0-windows-x64.zip`, **extract the whole archive**, and exit the game to the desktop.
+1. Download the `PBZ-Editor` archive ending in `windows-x64.zip`, **extract the whole archive**, and exit the game to the desktop.
 2. Run `PBZ-Editor.exe`. It usually finds the game and save for you. If it doesn't, choose them manually; if several accounts appear, pick your own progress.
 3. Search the item library by name, or browse by category and map. Select an item and click **Add to inventory**.
 4. Adjust its quantity or level on the right, then click **Save changes** in the top corner.
@@ -43,6 +43,10 @@ Switch between **简体中文 / English** at the top. Pending edits stay with yo
 
 If the editor says the save file changed, exit the game and choose **Reload save**. Once it opens, check the selected progress and make your changes again. Choose **Keep current edits** if you want to review your draft first.
 
+## Steam achievements
+
+Sign in to Steam and click **Steam achievements** in the toolbar. The editor checks the signed-in account and selects all locked achievements by default. Review the account and selection, click **Unlock selected**, then confirm. The editor submits the selection to Steam and keeps your inventory draft open. Inventory and map editing work offline.
+
 ## Map collection
 
 Select a save slot and open **Map collection** from the toolbar. Review the eight regions that count toward map collection in the game. Choose one region or **All maps**, then use **Fill and save** to repair eligible entries with one automatic backup.
@@ -51,7 +55,7 @@ Blackstone and Sha-Chi Amber repairs update the pickup records and preserve thei
 
 ## What you can edit
 
-Main weapons, phantom weapons, accessories, items and materials, medicines, and full outfits: **799 editable entries** in the supported build. Names, descriptions and icons come from your installed game, as do the map associations. Where English text is missing, the original name or internal ID stays visible.
+Steam build **26936481** has **799 editable entries**, including 33 main weapon and 27 phantom weapon entries, accessories, items, materials, medicines and full outfits. Names, descriptions and icons come from your installed game. You can search by the original table name or internal ID when translations are missing.
 
 While you're choosing items and changing values, edits stay in the preview. **The save file changes only when you save.** Undo is available, and you can export to a separate copy if you'd like to try things out first. Each write gets an automatic backup; open **Backups** at the top to find it.
 

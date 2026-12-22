@@ -10,7 +10,7 @@ def test_translations_cover_ui_and_keep_format_fields():
     root = Path(__file__).resolve().parents[1]/'pbz_editor'
     translations = json.loads((root/'locales/en-US.json').read_text(encoding='utf8'))
     keys = []
-    for filename in ('ui.py', 'widgets.py', 'app.py'):
+    for filename in ('ui.py', 'widgets.py', 'app.py', 'achievement_app.py'):
         for node in ast.walk(ast.parse((root/filename).read_text(encoding='utf8'))):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'tr' and node.args:
                 source = node.args[0]

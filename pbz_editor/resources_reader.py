@@ -7,6 +7,7 @@ It reads the indexed file/chunk and compression block tables directly.
 from __future__ import annotations
 import ctypes
 import hashlib
+import re
 import struct
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -43,6 +44,46 @@ class OodleReader:
         n = self.fn(data,len(data),out,size,1,0,0,None,0,None,None,None,0,3)
         if n != size: raise ValueError(f'Oodle decompression failed: {n} != {size}')
         return out.raw
+
+def archive_paths(base):
+    """Resolve only same-family patch containers, ordered by numeric patch level."""
+    base = Path(base)
+    pattern = re.compile(re.escape(base.stem) + r'(?:_(\d+))?_P' + re.escape(base.suffix), re.I)
+    patches = {}
+    for path in base.parent.glob(base.stem + '*_P' + base.suffix):
+        match = pattern.fullmatch(path.name)
+        if match and path.is_file():
+            level = int(match.group(1)) if match.group(1) else -1
+            if level in patches:
+                raise ValueError('Ambiguous game patch order')
+            patches[level] = path
+    return [base, *(patches[level] for level in sorted(patches))]
+
+
+class PatchedArchive:
+    """Read each game member from the newest container that supplies it."""
+
+    def __init__(self, archives):
+        self.files = {}
+        for archive in archives:
+            if archive.mount != '../../../':
+                raise ValueError('Unexpected patch mount point')
+            for path in getattr(archive, 'deleted', ()):
+                self.files.pop(path.casefold(), None)
+            for path in archive.files:
+                self.files[path.casefold()] = (archive, path)
+
+    def read_file(self, path):
+        archive, member = self.files[path.casefold()]
+        return archive.read_file(member)
+
+
+def open_archive(reader, base, codec):
+    paths = archive_paths(base)
+    if len(paths) == 1:
+        return reader(paths[0], codec)
+    return PatchedArchive(reader(path, codec) for path in paths)
+
 
 class IoStore:
     def __init__(self, utoc_path, codec):

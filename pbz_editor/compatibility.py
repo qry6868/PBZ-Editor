@@ -139,6 +139,17 @@ def resolve_key(game, source=None):
     raise EditorError('无法验证存档密钥：文件可能损坏，或游戏的加密方式已变化。未进行写入。')
 
 
+def _native_base_weapon(category, record):
+    """The game omits the grade at +0. Recognize its other native fields first."""
+    if category not in ('weapon', 'phantom'):
+        return False
+    timestamp = 'DateTime' if category == 'weapon' else 'DirtyTime'
+    soul_type = int if category == 'weapon' else bool
+    return (isinstance(record.get(timestamp), str)
+            and type(record.get('AlreadySnapSoul')) is soul_type
+            and all(type(record.get(key)) is int for key in ('AcquiredCycle', 'FirstAcquiredCycle')))
+
+
 def slot_category_issue(inventory, category, reference=False):
     """Check only fields used by that adapter, preserving unrelated fields."""
     from .core import CATEGORY_FIELDS
@@ -160,7 +171,7 @@ def slot_category_issue(inventory, category, reference=False):
             return '该类别的存档结构已变化，仅可查看。'
         for name in required:
             value = record.get(name)
-            if (value is None and reference and name not in record):
+            if name not in record and (reference or _native_base_weapon(category, record)):
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 2_147_483_647:
                 return '该类别的数值结构已变化，仅可查看。'

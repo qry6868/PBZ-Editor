@@ -138,8 +138,13 @@ def table_rows(data,category):
 
 def item_metadata(row,category,source,zh,en):
     keys=row['text_keys']
-    name_key=next((k for k in keys if k in zh),None)
-    raw_name=zh.get(name_key,row['row_name'])
+    # Only the first FText is the weapon title. A missing translation must
+    # never turn a later skill/stat label into the item's display name.
+    if category in ('weapon', 'phantom'):
+        name_key = keys[0] if keys else None
+    else:
+        name_key = next((k for k in keys if k in zh), None)
+    raw_name = zh.get(name_key) or row['row_name']
     display,name_body=normalize_name(raw_name,row['row_name'])
     english_name,english_body=normalize_name(en.get(name_key,''))
     # Several reading records omit a separate localized title and their first

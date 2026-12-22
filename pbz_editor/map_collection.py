@@ -7,7 +7,7 @@ import struct
 from .core import CATEGORY_FIELDS, EditorError, LosslessJSON, SaveChangedError, edit_inventory, sha256
 from .pak_reader import PakReader
 from .region_builder import debug_map, fname, header, read_map_groups, u32
-from .resources_reader import IoStore, Reader, name_batch
+from .resources_reader import IoStore, Reader, name_batch, open_archive
 
 
 BUCKETS = {
@@ -138,12 +138,12 @@ def _load_regions(session):
     root = session.game_dir / 'ProjectPBZ/Content/Paks'
     codec = session.container.codec
     try:
-        pak = PakReader(root / 'ProjectPBZ-Windows.pak', codec)
+        pak = open_archive(PakReader, root / 'ProjectPBZ-Windows.pak', codec)
         rules = pak.read_file('ProjectPBZ/Content/JavaScript/UI/Widget/Foundation/MapItemCompletion.js')
         map_panel = pak.read_file('ProjectPBZ/Content/JavaScript/UI/Widget/Map.js')
         total_rules = pak.read_file('ProjectPBZ/Content/JavaScript/Library/MapItemCompletionCalc.js')
         group_rules = pak.read_file('ProjectPBZ/Content/JavaScript/Library/MapAreaGroups.js')
-        store = IoStore(root / 'ProjectPBZ-Windows.utoc', codec)
+        store = open_archive(IoStore, root / 'ProjectPBZ-Windows.utoc', codec)
         assets = {path.casefold(): path for path in store.files}
         data = store.read_file(assets['projectpbz/content/pbzcontent/maps/dt_mapitemdata.uasset'])
         groups_data = store.read_file(assets['projectpbz/content/pbzcontent/ui/ingame/map/da_mapidasset.uasset'])

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pbz-editor"
-version = "0.4.0"
-description = "Offline inventory and save editor for Phantom Blade Zero"
+version = "0.5.0"
+description = "Phantom Blade Zero inventory, map collection and Steam achievements editor"
 requires-python = ">=3.11"
 dependencies = ["PySide6>=6.8,<7", "cryptography>=43", "texture2ddecoder==1.0.6"]
 license = "MIT"

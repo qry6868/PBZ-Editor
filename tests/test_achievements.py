@@ -1,4 +1,4 @@
-"""Exercise Steam submission and the standalone UI without changing an account."""
+"""Exercise Steam submission and the achievements dialog without changing an account."""
 
 import ctypes as C
 import os
@@ -141,14 +141,8 @@ def test_windows_workflow_scans_filters_and_submits_checked_rows(monkeypatch):
     app = QApplication.instance() or QApplication([])
     steam = FakeSteam()
 
-    class Client:
-        snapshot = FakeSteam.snapshot
-
-        def __new__(cls, _):
-            return steam
-
     monkeypatch.setattr(achievement_app, 'find_game', lambda: Path('game'))
-    monkeypatch.setattr(achievement_app, 'SteamSession', Client)
+    monkeypatch.setattr(achievement_app, 'SteamSession', lambda _: steam)
     window = achievement_app.AchievementWindow()
 
     def finish_task():
@@ -163,6 +157,10 @@ def test_windows_workflow_scans_filters_and_submits_checked_rows(monkeypatch):
     assert window.counts.text() == '已解锁 1/3    还差 2 项'
     assert window.table.isRowHidden(2)
     assert window._selected_ids() == ('ACH_A', 'ACH_B')
+    window.filter.setCurrentIndex(2)
+    assert not window.unlock.isEnabled()
+    window.filter.setCurrentIndex(0)
+    assert window.unlock.isEnabled()
     window.table.item(1, 0).setCheckState(Qt.CheckState.Unchecked)
     monkeypatch.setattr(window, '_message', lambda *args, **kwargs: QMessageBox.StandardButton.Cancel)
     window.unlock.click()

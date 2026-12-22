@@ -15,7 +15,7 @@ import uuid
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
-from .resources_reader import IoStore, name_batch
+from .resources_reader import IoStore, archive_paths, name_batch, open_archive
 from .core import OodleCodec
 
 SCHEMA = 1
@@ -25,6 +25,14 @@ FORMATS = {'PF_BC7': 16, 'PF_DXT5': 16, 'PF_DXT1': 8, 'PF_B8G8R8A8': 4, 'PF_G8':
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def index_digest(game_dir):
+    paths = archive_paths(Path(game_dir) / UTOC)
+    checksums = [digest(path.read_bytes()) for path in paths]
+    if len(checksums) == 1:
+        return checksums[0]
+    return digest(''.join(checksums).encode('ascii'))
 
 
 def key(item):
@@ -44,7 +52,7 @@ def load_index(root, game_dir, catalog):
         index = json.loads((root / 'index.json').read_text(encoding='utf8'))
         if index.get('schema') != SCHEMA or index.get('catalog_sha256') != catalog_digest(catalog):
             return None
-        if index.get('utoc_sha256') != digest((Path(game_dir) / UTOC).read_bytes()):
+        if index.get('utoc_sha256') != index_digest(game_dir):
             return None
         if not isinstance(index.get('items'), dict):
             return None
@@ -216,7 +224,8 @@ def build_icons(game_dir, catalog, root, oodle_path=None, progress=None, cancel=
     root.mkdir(parents=True, exist_ok=True)
     cancel = cancel or threading.Event()
     codec = OodleCodec(oodle_path, game)
-    store = IoStore(game / UTOC, codec)
+    fingerprint = index_digest(game)
+    store = open_archive(IoStore, game / UTOC, codec)
     lookup = {p.casefold(): p for p in store.files}
     table_hashes = {s['source']: s['sha256'] for s in catalog.metadata.get('sources', [])}
     tables, rendered, items, missing = {}, {}, {}, {}
@@ -279,7 +288,9 @@ def build_icons(game_dir, catalog, root, oodle_path=None, progress=None, cancel=
             missing[key(item)] = str(error)
         if progress:
             progress(ordinal + 1, len(values))
-    index = {'schema': SCHEMA, 'utoc_sha256': digest(store.data), 'catalog_sha256': catalog_digest(catalog),
+    if fingerprint != index_digest(game):
+        raise ValueError('Game resources changed while preparing icons')
+    index = {'schema': SCHEMA, 'utoc_sha256': fingerprint, 'catalog_sha256': catalog_digest(catalog),
              'items': items, 'missing': missing, 'texture_count': len({i['file'] for i in items.values()}),
              'total': len(values), 'game_runtime_verified': False}
     temporary = root / ('.index-' + uuid.uuid4().hex + '.tmp')

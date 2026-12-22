@@ -173,6 +173,30 @@ def test_future_format_backup_cannot_bypass_read_only_policy(tmp_path, installat
     assert session.save_path.read_bytes() == before and not session.backup_dir.exists()
 
 
+@pytest.mark.parametrize('category,records,level,stamp,soul', [
+    ('weapon', 'MainWeaponInfos', 'WeaponLevel', 'DateTime', 1),
+    ('phantom', 'ShaChiWeaponInfo', 'ShaChiWeaponLevel', 'DirtyTime', True),
+])
+def test_updated_game_allows_native_base_grade_but_rejects_bad_levels(
+        tmp_path, installation, category, records, level, stamp, soul):
+    _, exe, *_ = installation
+    exe.write_bytes(exe.read_bytes() + b'update')
+    record = {stamp: '2026.11.29-12.34.56', 'AlreadySnapSoul': soul,
+              'AcquiredCycle': 0, 'FirstAcquiredCycle': 0}
+    inventory = {records: {'Base': record, 'Upgraded': {level: 30}}}
+    session = open_synthetic(tmp_path, installation, inventory=inventory)
+    assert session.compatibility['executable'] == 'changed'
+    assert session.can_edit('ManualSave0', category)
+    session.apply('ManualSave0', [{'category': category, 'id': 'Base', 'action': 'set', 'level': 1},
+                                  {'category': category, 'id': 'Added', 'action': 'add', 'level': 0}])
+    after = session._entry('ManualSave0')['json']['Inventory'][records]
+    assert after['Base'][level] == 2 and after['Base']['AlreadySnapSoul'] == soul
+    assert after['Added'][level] == 1 and after['Upgraded'] == {level: 30}
+    for invalid in (None, False, '1', -1):
+        assert compat.slot_category_issue({records: {'Base': {**record, level: invalid}}}, category)
+    assert compat.slot_category_issue({records: {'Base': {'OtherGrade': 1}}}, category)
+
+
 def test_table_schema_change_disables_only_affected_category(monkeypatch):
     tables = {source: category.encode() for category, source in catalog_builder.TABLES.values()}
     class Store:

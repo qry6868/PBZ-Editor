@@ -96,6 +96,8 @@ class EditorWindow(QMainWindow):
         self.map_collection_button = button(tr('地图收集'), self.scan_map_collection)
         self.map_collection_button.setToolTip(tr('扫描当前进度槽的地图收集'))
         h.addWidget(self.map_collection_button)
+        self.achievements_button = button(tr('Steam 成就'), self.show_achievements)
+        h.addWidget(self.achievements_button)
         self.more_button = QPushButton(tr('更多'))
         self.more_button.setObjectName('quiet')
         self.more_menu = QMenu(self)
@@ -201,6 +203,11 @@ class EditorWindow(QMainWindow):
         self.category_list.currentRowChanged.connect(self._category_selected)
         self.category_list.setCurrentRow(0)
         navigation.addWidget(self.category_list, 1)
+        self.new_items_only = QCheckBox(tr('只看新增物品'))
+        self.new_items_only.setToolTip(tr('与本机上一次生成的物品清单对比。'))
+        self.new_items_only.toggled.connect(self.refresh_items)
+        self.new_items_only.hide()
+        navigation.addWidget(self.new_items_only)
         self.region_filter = QComboBox()
         self.region_filter.setAccessibleName(tr('地图区域'))
         self.region_filter.setFixedWidth(130 if language() == 'en-US' else 148)
@@ -385,12 +392,14 @@ class EditorWindow(QMainWindow):
         self.setWindowTitle(tr('PBZ Editor {0} · 影之刃零', __version__))
         self._reveal_timer.stop()
         internal = self.internal_action.isChecked()
+        new_only = self.new_items_only.isChecked()
         for child in (self.save_shortcut, self.undo_shortcut, self._reveal_timer, self.more_menu):
             child.deleteLater()
         old = self.takeCentralWidget()
         self._build()
         self.internal_action.setChecked(internal)
         self.load_catalog(self._catalog_file)
+        self.new_items_only.setChecked(new_only and not self.new_items_only.isHidden())
         if self.draft:
             self.draft.definitions = {item_key(i): i for i in self.items}
         if self.session:
@@ -553,6 +562,8 @@ class EditorWindow(QMainWindow):
         except (OSError, ValueError, KeyError) as error:
             logging.warning('Catalog unavailable: %s', error)
             self.items, self.item_lookup = [], {}
+        self.new_items_only.setChecked(False)
+        self.new_items_only.setVisible(any(item.get('new_since_update') for item in self.items))
         self.refresh_all()
 
     def run_task(self, title, function, done, on_error=None):
@@ -788,6 +799,13 @@ class EditorWindow(QMainWindow):
         self._prepare_cancel.set()
         self.status.setText(tr('正在取消准备…'))
 
+    def show_achievements(self):
+        from .achievement_app import AchievementWindow
+        game = self.session.game_dir if self.session else self.settings.get('game_dir')
+        dialog = AchievementWindow(self, game)
+        dialog.exec()
+        dialog.deleteLater()
+
     def show_settings(self):
         dialog = SettingsDialog(self.settings, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -796,7 +814,7 @@ class EditorWindow(QMainWindow):
 
     @staticmethod
     def _matches(item, query):
-        return query in ' '.join(str(item.get(k, '')) for k in ('id', 'name', 'name_zh', 'name_en', 'description', 'description_zh', 'description_en', 'region_names', 'region_names_en')).casefold()
+        return query in ' '.join(str(item.get(k, '')) for k in ('id', 'name', 'name_zh', 'name_en', 'row_name', 'description', 'description_zh', 'description_en', 'region_names', 'region_names_en')).casefold()
 
     def _category_selected(self, row):
         if row >= 0:
@@ -816,17 +834,22 @@ class EditorWindow(QMainWindow):
         self.refresh_items()
 
     def _refresh_category_counts(self):
-        items = [i for i in self.items if i.get('supported', True) or self.internal_action.isChecked()]
+        items = self._library_items()
         for row in range(self.category_list.count()):
             entry = self.category_list.item(row)
             category = entry.data(Qt.ItemDataRole.UserRole)
             count = len(items) if category == 'all' else sum(i['category'] == category for i in items)
             entry.setText(f'{tr(CATEGORIES[category])}   {count}')
 
+    def _library_items(self):
+        new_only = self.new_items_only.isChecked()
+        internal = self.internal_action.isChecked()
+        return [item for item in self.items if (item.get('supported', True) or internal)
+                and (not new_only or item.get('new_since_update'))]
+
     def filtered_items(self):
         query, category = self.search.text().strip().casefold(), self.category_filter.currentData()
-        return sorted([i for i in self.items if (category == 'all' or i['category'] == category)
-            and (i.get('supported', True) or self.internal_action.isChecked())
+        return sorted([i for i in self._library_items() if (category == 'all' or i['category'] == category)
             and matches_region(i, self.region_filter.currentData()) and self._matches(i, query)],
             key=lambda i: (bool(i.get('experimental')),
                            not bool(i.get('name_en')) if language() == 'en-US' else
@@ -1097,7 +1120,7 @@ class EditorWindow(QMainWindow):
             self.bag_note.setText(tr(self.session.category_issue(self.slot_name(), self.bag_selected[0])))
         self._show_compatibility()
         for widget in (self.sidebar, self.library_panel, self.backpack_panel, self.slot_combo,
-                       self.open_button, self.more_button, self.backups_button):
+                       self.open_button, self.more_button, self.backups_button, self.achievements_button):
             widget.setEnabled(not self.busy)
         self.choose_game_button.setEnabled(not self.busy)
         self.cancel_prepare_button.setVisible(self.preparing and self.busy)
