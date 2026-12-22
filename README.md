@@ -4,15 +4,15 @@
 
 [![Windows build](https://github.com/qry6868/PBZ-Editor/actions/workflows/build.yml/badge.svg)](https://github.com/qry6868/PBZ-Editor/actions/workflows/build.yml)
 
-Windows 存档编辑、地图收集与 Steam 成就 · 免费开源（MIT） · 中文 / English
+在一个窗口里编辑背包、补齐地图收集、检查和解锁 Steam 成就。支持 Windows x64，免费开源，提供简体中文和英文界面。
 
-事情的起因是一件没拿到的「避箭护符」。
+**[下载 Windows 合并版 v0.5.0](https://github.com/qry6868/PBZ-Editor/releases/download/v0.5.0/PBZ-Editor-0.5.0-windows-x64.zip)**　[更新说明与校验和](https://github.com/qry6868/PBZ-Editor/releases/tag/v0.5.0)
 
-原本只是想把它补回来，后来索性把物品搜索、地图筛选和游戏图标都做进去了：找到想要的东西，加进背包，改好数量或等级，再保存。补一件错过的装备，或是试试别的武器，都能在一个窗口里完成。
+完整解压后运行 `PBZ-Editor.exe`。以前用单独成就工具的玩家，现在直接点顶部的「Steam 成就」就能查缺项。
 
-**[Windows 运行包、更新说明与校验和](https://github.com/qry6868/PBZ-Editor/releases)**
+**v0.5.0 预览版** 修复了部分存档的主武器和影之武装只能查看的问题。游戏更新后，编辑器会重新检查物品表，并与本机上一份清单比较。有新增条目时，可以勾选左侧的「只看新增物品」。
 
-**v0.5.0** 将成就工具合入主窗口，修复了部分存档的主武器和影之武装只能查看的问题。游戏更新后，编辑器会重新检查物品表，并与本机上一份清单比较。有新增条目时，可以勾选左侧的「只看新增物品」。
+这个项目最初是为了补回一件错过的「避箭护符」。下面用它演示怎么给背包加装备。
 
 ## 看看怎么用
 
@@ -32,7 +32,7 @@ Windows 存档编辑、地图收集与 Steam 成就 · 免费开源（MIT） · 
 
 ## 先用起来
 
-1. 下载 `PBZ-Editor` 的 `windows-x64.zip` 运行包，**完整解压**，把游戏退出到桌面。
+1. 下载 `PBZ-Editor-0.5.0-windows-x64.zip`，**完整解压**，把游戏退出到桌面。
 2. 双击 `PBZ-Editor.exe`。通常会自动找到游戏和存档；没找到就手动选一下，有多个账号时选自己的进度。
 3. 在物品库搜索名称，或按类别、地图找。选中物品，点「添加到背包」。
 4. 在右侧调整数量、等级，最后点右上角的「保存存档」。

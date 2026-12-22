@@ -4,15 +4,15 @@
 
 [![Windows build](https://github.com/qry6868/PBZ-Editor/actions/workflows/build.yml/badge.svg)](https://github.com/qry6868/PBZ-Editor/actions/workflows/build.yml)
 
-Windows save editor, map collection and Steam achievements · Free and open source (MIT) · Chinese / English
+Edit your inventory, fill gaps in map collections, and check or unlock Steam achievements in one app. Free and open source for Windows x64, with English and Simplified Chinese interfaces.
 
-This started with one missed item: **Arrowward**.
+**[Download PBZ Editor v0.5.0 for Windows](https://github.com/qry6868/PBZ-Editor/releases/download/v0.5.0/PBZ-Editor-0.5.0-windows-x64.zip)** · [Release notes and checksums](https://github.com/qry6868/PBZ-Editor/releases/tag/v0.5.0)
 
-The plan was to get it back. That grew into a small editor with item search, map filters and icons from the game. Find something, add it to your inventory, adjust its quantity or upgrade level, then save. You can recover a missed piece of gear or try another weapon without leaving the window.
+Extract the entire archive and run `PBZ-Editor.exe`. If you used the standalone achievement tool, you can now click **Steam achievements** in the toolbar.
 
-**[Windows downloads, release notes and checksums](https://github.com/qry6868/PBZ-Editor/releases)**
+**v0.5.0 preview** fixes read-only weapon categories in saves that omit base weapon grades. After a game update, the editor compares the new item tables with the previous catalog on your computer. When it detects additions, select **New items only** in the sidebar.
 
-**v0.5.0** brings Steam achievements into the editor and fixes read-only weapon categories in saves that omit base weapon grades. After a game update, the editor compares the new item tables with the previous catalog on your computer. When it detects additions, select **New items only** in the sidebar.
+The project started with a missed accessory, **Arrowward**. The example below shows how to add it to your inventory.
 
 ## A quick look
 
@@ -32,7 +32,7 @@ These are captures of the actual app using a generated demo inventory. The file 
 
 ## Give it a try
 
-1. Download the `PBZ-Editor` archive ending in `windows-x64.zip`, **extract the whole archive**, and exit the game to the desktop.
+1. Download `PBZ-Editor-0.5.0-windows-x64.zip`, **extract the whole archive**, and exit the game to the desktop.
 2. Run `PBZ-Editor.exe`. It usually finds the game and save for you. If it doesn't, choose them manually; if several accounts appear, pick your own progress.
 3. Search the item library by name, or browse by category and map. Select an item and click **Add to inventory**.
 4. Adjust its quantity or level on the right, then click **Save changes** in the top corner.
