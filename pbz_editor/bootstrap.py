@@ -17,7 +17,7 @@ from .catalog_builder import TABLES
 from .regions import RegionIndex
 from . import __version__
 
-SCHEMA = 3
+SCHEMA = 5
 MAP_ASSETS = {
     'DT_MapItemData': 'ProjectPBZ/Content/PBZContent/Maps/DT_MapItemData.uasset',
     'DT_MapData': 'ProjectPBZ/Content/PBZContent/DataTable/UI/DT_MapData.uasset',

@@ -2,6 +2,10 @@
 
 [简体中文](validation.zh-CN.md)
 
+For v0.6.0 on Steam build **26936481**, two isolated saves gained 19 and 25 missing gear records and 50 weapon upgrades each. Both passed file readback for switching from Wulin Legend to Blood-Steel Form. Restoring each backup reproduced the original bytes. In-game outfit visibility and NG+ upgrade behavior remain untested.
+
+There are 799 editable records out of 844. Overview tracks 154 gear and outfit records, excluding internal weapons and the hat variant. Base upgrade limits use local upgrade tables and observed weapon ranks. The reacquisition rule follows this [NG+ reference](https://phantombladezerocodex.com/new-game-plus). Native rank 1 appears as +0 in the editor.
+
 For v0.5.0 on Steam build **26936481**, two isolated saves passed addition, upgrade, file readback and backup restoration checks covering 33 main weapon and 27 phantom weapon entries. Untouched slot ciphertext matched. Simulated updates covered patch precedence and the new item filter. The integrated dialog read 66 Steam achievements. Batch unlocking used mock data. Individual in-game weapon behavior remains unverified.
 
 Steam build **26266538** is the reference environment. Since v0.3.0, the editor checks file compatibility after game updates. Tests use synthetic data and isolated copies. No player saves, private raw reports or private screenshots are published. README screenshots use generated demo inventories.

@@ -1,10 +1,13 @@
 from .widgets import *
 
-from PySide6.QtWidgets import QMenu
+from PySide6.QtWidgets import QMenu, QStackedWidget
+from .dashboard import Dashboard
+from .collection import percent, totals as totals_for_scope
+from .comparison import compare_dialog, comparison_data, describe
 from PySide6.QtGui import QShortcut, QKeySequence, QPixmap, QPainter
 from PySide6.QtCore import QSize
 import threading
-from .core import EditorError, SaveChangedError
+from .core import EditorError, SaveChangedError, GameRunningError
 from .draft import InventoryDraft, item_key
 from .paths import resolve_game
 from . import __version__
@@ -15,7 +18,7 @@ class EditorWindow(QMainWindow):
     task_finished = Signal()
     preparation_progress = Signal(str)
 
-    def __init__(self, game_dir=None, save_path=None, catalog=None, oodle_path=None, language_code=None, auto_language=False):
+    def __init__(self, game_dir=None, save_path=None, catalog=None, oodle_path=None, language_code=None, auto_language=False, start_home=False):
         super().__init__()
         self.resize(1360, 900)
         self.setMinimumSize(1050, 720)
@@ -46,7 +49,19 @@ class EditorWindow(QMainWindow):
         self.visible_items, self.bag_rows = [], []
         self.selected_item = self.bag_selected = None
         self.pool, self._workers = QThreadPool(self), []
+        self.start_home = start_home
+        self.achievement_counts = None
+        self.map_key = self.map_report = None
+        self.map_pending = False
+        self.update_worker = None
+        self.update_tag = None
+        self.conflict_details = ''
+        self.wait_for_game = QTimer(self)
+        self.wait_for_game.setInterval(2000)
+        self.wait_for_game.timeout.connect(self._check_game_exit)
         self._build()
+        if self.settings.get('check_updates', False):
+            QTimer.singleShot(500, self._startup_update)
         self.preparation_progress.connect(lambda value: self.status.setText(tr(value)))
         self.load_catalog(catalog or catalog_path())
         candidate = save_path
@@ -108,6 +123,14 @@ class EditorWindow(QMainWindow):
         self.internal_action = self.more_menu.addAction(tr('显示内部条目与编号'))
         self.internal_action.setCheckable(True)
         self.internal_action.toggled.connect(self.refresh_all)
+        self.compare_action = self.more_menu.addAction(tr('对比存档'), self.compare_save)
+        self.more_menu.addSeparator()
+        self.update_action = self.more_menu.addAction(tr('检查更新'), lambda: self.check_update(True))
+        self.update_action.setEnabled(self.update_worker is None)
+        self.auto_update = self.more_menu.addAction(tr('启动时检查 GitHub 更新'))
+        self.auto_update.setCheckable(True)
+        self.auto_update.setChecked(self.settings.get('check_updates', False))
+        self.auto_update.toggled.connect(self._set_auto_update)
         self.more_menu.addAction(tr('设置…'), self.show_settings)
         self.more_button.setMenu(self.more_menu)
         h.addWidget(self.more_button)
@@ -140,10 +163,17 @@ class EditorWindow(QMainWindow):
         self.slot_combo.setMinimumWidth(330)
         self.slot_combo.setPlaceholderText(tr('选择存档进度'))
         self.slot_combo.currentIndexChanged.connect(self._slot_changed)
+        self.home_button = button(tr('收集总览'), self.toggle_home, True)
+        saved.addWidget(self.home_button)
         saved.addWidget(self.slot_combo)
         self.slot_info = label(tr('尚未载入进度'), 'progressInfo')
         saved.addWidget(self.slot_info)
         saved.addStretch()
+        self.release_button = button('', self.open_release)
+        self.release_button.setVisible(bool(self.update_tag))
+        if self.update_tag:
+            self.release_button.setText(tr('新版 {0}', self.update_tag))
+        saved.addWidget(self.release_button)
         file_info = QVBoxLayout()
         file_info.setSpacing(5)
         self.save_file_label = label(tr('尚未打开存档'), 'muted')
@@ -208,6 +238,9 @@ class EditorWindow(QMainWindow):
         self.new_items_only.toggled.connect(self.refresh_items)
         self.new_items_only.hide()
         navigation.addWidget(self.new_items_only)
+        self.favorite_only = QCheckBox(tr('只看收藏'))
+        self.favorite_only.toggled.connect(self.refresh_items)
+        navigation.addWidget(self.favorite_only)
         self.region_filter = QComboBox()
         self.region_filter.setAccessibleName(tr('地图区域'))
         self.region_filter.setFixedWidth(130 if language() == 'en-US' else 148)
@@ -276,6 +309,8 @@ class EditorWindow(QMainWindow):
         self.add_button = button(tr('添加到背包'), self.add_selected, True)
         detail_actions = QHBoxLayout()
         detail_actions.setContentsMargins(0, 2, 0, 0)
+        self.favorite_button = button(tr('收藏'), self.toggle_favorite)
+        detail_actions.addWidget(self.favorite_button)
         detail_actions.addStretch()
         self.add_button.setMinimumWidth(150)
         self.add_button.setObjectName('secondary')
@@ -324,6 +359,9 @@ class EditorWindow(QMainWindow):
         self.backpack_preview = self._preview_label()
         bag_heading.addWidget(self.backpack_preview)
         bag_heading.addWidget(self.bag_name, 1)
+        self.wear_button = button(tr('设为当前穿着'), self.wear_selected)
+        self.wear_button.hide()
+        bag_heading.addWidget(self.wear_button)
         self.remove_button = button(tr('移出背包'), self.remove_selected)
         self.remove_button.setObjectName('quiet')
         bag_heading.addWidget(self.remove_button)
@@ -365,7 +403,14 @@ class EditorWindow(QMainWindow):
         split.setChildrenCollapsible(False)
         split.setSizes([610, 570])
         columns.addWidget(split, 1)
-        layout.addWidget(workspace, 1)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(workspace)
+        self.home = Dashboard(self)
+        self.pages.addWidget(self.home)
+        layout.addWidget(self.pages, 1)
+        self.review_button = button(tr('查看冲突详情'), self.review_conflicts)
+        self.review_button.setVisible(bool(self.conflict_details))
+        layout.addWidget(self.review_button)
         self.status = label(tr('打开存档后，即可添加或修改物品。'), 'status', True)
         layout.addWidget(self.status)
         outer.addWidget(content, 1)
@@ -393,6 +438,8 @@ class EditorWindow(QMainWindow):
         self._reveal_timer.stop()
         internal = self.internal_action.isChecked()
         new_only = self.new_items_only.isChecked()
+        favorite_only = self.favorite_only.isChecked()
+        page = self.pages.currentIndex()
         for child in (self.save_shortcut, self.undo_shortcut, self._reveal_timer, self.more_menu):
             child.deleteLater()
         old = self.takeCentralWidget()
@@ -400,6 +447,8 @@ class EditorWindow(QMainWindow):
         self.internal_action.setChecked(internal)
         self.load_catalog(self._catalog_file)
         self.new_items_only.setChecked(new_only and not self.new_items_only.isHidden())
+        self.favorite_only.setChecked(favorite_only)
+        self.pages.setCurrentIndex(page)
         if self.draft:
             self.draft.definitions = {item_key(i): i for i in self.items}
         if self.session:
@@ -418,6 +467,8 @@ class EditorWindow(QMainWindow):
         self.refresh_all()
         if icons:
             self._apply_icons(icons)
+        if page:
+            self.refresh_home()
         old.deleteLater()
         self.status.setText(tr('语言已切换，未保存的修改已保留。'))
 
@@ -630,6 +681,7 @@ class EditorWindow(QMainWindow):
             self._pending_save = str(path)
             self.retry_button.hide()
             slot = self.slot_name() if reload_current else None
+            original = self.draft if reload_current and self.draft and self.draft.changed_keys else None
             region = self.region_filter.currentData()
             def prepare_and_load():
                 generated = None
@@ -642,14 +694,32 @@ class EditorWindow(QMainWindow):
                 session = SaveSession.open(path, game, self.settings.get('oodle_path') or None)
                 if not session.slots:
                     raise EditorError('此存档没有可读取的进度。')
-                return generated, session
+                fresh, conflicts = None, []
+                if original:
+                    items = [localized_item(i) for i in Catalog.load(generated).items] if generated else self.items
+                    fresh, conflicts = original.rebase(session, items)
+                return generated, session, fresh, conflicts
             def loaded(result):
-                generated, session = result
+                generated, session, fresh, conflicts = result
                 if generated:
                     self.load_catalog(generated)
                     if reload_current:
                         self.region_filter.setCurrentIndex(max(0, self.region_filter.findData(region)))
                 self.accept_session(session, slot)
+                if fresh:
+                    self.draft = fresh
+                    self.refresh_all()
+                    if conflicts:
+                        lines = [tr('这些项目以最新进度为准，原草稿目标保留在下方，未自动写入。')]
+                        for key in conflicts:
+                            item = original.items.get(key) or original.original[key]
+                            name = original.definitions.get(key, {}).get('name', item['id'])
+                            lines.append(tr('{0}    最新 {1}    草稿 {2}', name, describe(fresh.original.get(key)),
+                                            describe(original.items.get(key))))
+                        self.conflict_details = '\n'.join(lines)
+                        self.review_button.show()
+                    self.status.setText(tr('已读取最新进度，保留 {0} 项修改，{1} 项冲突。请核对后保存。',
+                                           len(fresh.changed_keys), len(conflicts)))
             self.run_task(tr('正在准备本机游戏数据…'), prepare_and_load, loaded)
         if reload_current:
             start()
@@ -657,7 +727,15 @@ class EditorWindow(QMainWindow):
             self._resolve_changes(start)
 
     def accept_session(self, session, reloaded_slot=None):
+        self.wait_for_game.stop()
+        self.conflict_details = ''
+        self.review_button.hide()
+        self.achievement_counts = None
+        self.map_key = self.map_report = None
+        self.map_pending = False
         self.session = session
+        if not reloaded_slot:
+            self.pages.setCurrentIndex(int(self.start_home))
         self.welcome.hide()
         self.save_file_label.setText(session.save_path.name)
         self.save_file_label.setToolTip(str(session.save_path))
@@ -668,6 +746,8 @@ class EditorWindow(QMainWindow):
         self._ensure_icons()
         self.status.setText(tr('已读取最新存档。请确认上方进度，再重新调整背包。') if reloaded_slot else
                             tr('左侧添加物品，右侧调整背包；完成后点击右上角保存。'))
+        if self.pages.currentIndex() and not reloaded_slot:
+            self.status.setText(tr('选择装备查看缺项，或打开背包逐件编辑。'))
         self.session_loaded.emit()
 
     def _fill_slots(self, selected):
@@ -690,8 +770,13 @@ class EditorWindow(QMainWindow):
     def _new_draft(self, slot):
         self.draft = InventoryDraft(self.session, slot, self.items)
         self.bag_selected = None
+        self.wait_for_game.stop()
+        self.conflict_details = ''
+        self.review_button.hide()
         self._set_slot_info(slot)
         self.refresh_all()
+        if self.pages.currentIndex():
+            self.refresh_home()
 
     def _set_slot_info(self, slot):
         data = next((s for s in self.session.slots if s['name'] == slot), {})
@@ -799,11 +884,191 @@ class EditorWindow(QMainWindow):
         self._prepare_cancel.set()
         self.status.setText(tr('正在取消准备…'))
 
+    def toggle_home(self):
+        self._finish_edit()
+        if self.pages.currentIndex():
+            self.open_inventory()
+        elif self.draft and not self.busy:
+            self.pages.setCurrentIndex(1)
+            self.status.setText(tr('选择装备查看缺项，或打开背包逐件编辑。'))
+            self.refresh_home()
+            self._update_actions()
+
+    def open_inventory(self):
+        self.pages.setCurrentIndex(0)
+        self.status.setText(tr('左侧添加物品，右侧调整背包；完成后点击右上角保存。'))
+        self._update_actions()
+
+    def refresh_home(self):
+        import copy
+        from .map_collection import scan_collection
+        self.home.refresh()
+        slot, catalog = self.slot_name(), self.catalog
+        key = (self.session.source_sha256, slot, id(catalog))
+        if not catalog:
+            self.home.show_maps(note=tr('地图数据暂不可用。'))
+            return
+        if key == self.map_key:
+            self.home.show_maps(self.map_report, tr('正在扫描地图收集…') if self.map_pending else tr('地图数据暂不可用。'))
+            return
+        self.map_key, self.map_report, self.map_pending = key, None, True
+        self.home.show_maps(note=tr('正在扫描地图收集…'))
+        snapshot = copy.copy(self.session)
+        worker = Worker(lambda: scan_collection(snapshot, slot, catalog))
+        self._workers.append(worker)
+        def done(report):
+            self._workers.remove(worker)
+            if key == self.map_key:
+                self.map_pending = False
+                self.map_report = report
+                self.home.show_maps(report, tr('地图数据暂不可用。'))
+        worker.signals.done.connect(done)
+        worker.signals.error.connect(lambda _: done(None))
+        self.pool.start(worker)
+
+    def stage_batch(self, operations):
+        if not self.draft or self.busy or not operations:
+            return
+        try:
+            self.draft.stage_many(operations)
+        except ValueError as error:
+            QMessageBox.warning(self, tr('无法修改'), str(error))
+            return
+        self.refresh_all()
+        self.status.setText(tr('已加入预览 {0} 项，可整批撤销。确认后请保存存档。', len(operations)))
+
+    def wear_selected(self):
+        if self.busy or not self.bag_selected or self.bag_selected[0] != 'appearance':
+            return
+        record = self.owned.get(self.bag_selected)
+        if record and not record.get('wearing'):
+            self._stage({'id': record['id'], 'category': 'appearance', 'wear': True, 'action': 'set'},
+                        self.bag_selected)
+
+    def is_favorite(self, item):
+        return '/'.join(item_key(item)) in self.settings.get('favorites', [])
+
+    def toggle_favorite(self):
+        if not self.selected_item:
+            return
+        favorites = set(self.settings.get('favorites', []))
+        favorites.symmetric_difference_update(['/'.join(item_key(self.selected_item))])
+        self.settings['favorites'] = sorted(favorites)
+        save_settings(self.settings)
+        self.refresh_items()
+
+    def _startup_update(self):
+        if self.settings.get('check_updates') and self.isVisible():
+            self.check_update()
+
+    def _set_auto_update(self, enabled):
+        self.settings['check_updates'] = enabled
+        save_settings(self.settings)
+        if enabled:
+            self.check_update()
+
+    def check_update(self, manual=False):
+        from .updates import check_release
+        if self.update_worker is not None:
+            return
+        self.update_action.setEnabled(False)
+        worker = self.update_worker = Worker(check_release)
+        def done(tag=None, failed=False):
+            self.update_worker = None
+            self.update_action.setEnabled(True)
+            if failed:
+                if manual:
+                    self.status.setText(tr('无法连接 GitHub，离线编辑不受影响。'))
+                return
+            self.update_tag = tag
+            self.release_button.setVisible(bool(tag))
+            if tag:
+                self.release_button.setText(tr('新版 {0}', tag))
+            elif manual:
+                self.status.setText(tr('已是最新版本。'))
+        worker.signals.done.connect(done)
+        worker.signals.error.connect(lambda _: done(failed=True))
+        self.pool.start(worker)
+
+    def open_release(self):
+        from .updates import RELEASES
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        if self.update_tag:
+            QDesktopServices.openUrl(QUrl(f'{RELEASES}/tag/{self.update_tag}'))
+
+    def compare_save(self):
+        if self.busy or not self.draft:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, tr('选择要对比的存档'), str(self.session.save_path.parent),
+                                              'PBZ save (*.sav)')
+        if path:
+            self._show_comparison(path, False)
+
+    def _show_comparison(self, path, backup):
+        session, catalog = self.session, self.catalog
+        def ready(data):
+            if not compare_dialog(self, data, backup) or not backup:
+                return
+            snapshot, newer, _ = data
+            if self.draft.changed_keys:
+                answer = QMessageBox.question(self, tr('背包尚未保存'), tr('放弃未保存的草稿并恢复备份吗？'),
+                                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                              QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            def restored(_):
+                self.accept_session(session)
+                self.status.setText(tr('备份已恢复。'))
+            self.run_task(tr('正在恢复备份…'),
+                          lambda: session.restore(path, allow_newer=newer, preview_hash=snapshot.source_sha256),
+                          restored, self._offer_save_reload)
+        self._finish_edit()
+        self.run_task(tr('正在读取存档差异…'), lambda: comparison_data(session, path, backup, catalog), ready)
+
+    def review_conflicts(self):
+        if self.conflict_details:
+            dialog = QDialog(self)
+            dialog.setWindowTitle(tr('查看冲突详情'))
+            dialog.resize(630, 400)
+            box = QVBoxLayout(dialog)
+            text = QPlainTextEdit()
+            text.setReadOnly(True)
+            text.setPlainText(self.conflict_details)
+            box.addWidget(text)
+            box.addWidget(button(tr('关闭'), dialog.accept))
+            dialog.exec()
+            dialog.deleteLater()
+
+    def _check_game_exit(self):
+        from .core import _game_processes
+        if self.busy:
+            return
+        if not self.draft or not self.draft.changed_keys:
+            self.wait_for_game.stop()
+            return
+        try:
+            if _game_processes(self.session.game_dir):
+                return
+            self.wait_for_game.stop()
+            self.session._check_source()
+        except SaveChangedError:
+            self.load_save(self.session.save_path, reload_current=True)
+        except (OSError, ValueError) as error:
+            self.wait_for_game.stop()
+            self.status.setText(translate_message(str(error)))
+        else:
+            self.status.setText(tr('游戏已退出，草稿已保留，请确认后保存。'))
+
     def show_achievements(self):
         from .achievement_app import AchievementWindow
         game = self.session.game_dir if self.session else self.settings.get('game_dir')
         dialog = AchievementWindow(self, game)
         dialog.exec()
+        if dialog.snapshot:
+            rows = dialog.snapshot.achievements
+            self.achievement_counts = sum(row.unlocked for row in rows), len(rows)
+            self.home.refresh()
         dialog.deleteLater()
 
     def show_settings(self):
@@ -845,7 +1110,8 @@ class EditorWindow(QMainWindow):
         new_only = self.new_items_only.isChecked()
         internal = self.internal_action.isChecked()
         return [item for item in self.items if (item.get('supported', True) or internal)
-                and (not new_only or item.get('new_since_update'))]
+                and (not new_only or item.get('new_since_update'))
+                and (not self.favorite_only.isChecked() or self.is_favorite(item))]
 
     def filtered_items(self):
         query, category = self.search.text().strip().casefold(), self.category_filter.currentData()
@@ -857,6 +1123,8 @@ class EditorWindow(QMainWindow):
                            i.get('name', i['id']).casefold(), i['id']))
 
     def refresh_all(self, *_):
+        if hasattr(self, 'pages') and self.pages.currentIndex():
+            self.home.refresh()
         self.refresh_items()
         self.refresh_bag()
         self._update_actions()
@@ -911,8 +1179,10 @@ class EditorWindow(QMainWindow):
                 note += tr(' · 具体获取地点待核实')
             if item.get('supported') is False:
                 note += '\n' + tr(item.get('unsupported_reason', '此条目仅供浏览'))
+            elif item.get('outfit_variant'):
+                note = tr('服装变体，可单独编辑记录，不计入套装收集。')
             elif item['category'] == 'appearance':
-                note += tr('\n完整服装 · 保存时解锁全局衣柜')
+                note = tr('保存会写入共享衣柜。可在右侧设为当前穿着，游戏内显示以读档为准。')
             elif item.get('experimental'):
                 note += tr('\n内部条目 · 游戏内效果未验证')
             self.detail_note.setText(note)
@@ -920,6 +1190,8 @@ class EditorWindow(QMainWindow):
             self.detail_name.setText(tr('选择物品，添加到右侧背包'))
             self.detail_description.setText(tr('可按名称搜索，也可按地图区域查找。'))
             self.detail_note.clear()
+        self.favorite_button.setEnabled(bool(self.selected_item))
+        self.favorite_button.setText(tr('取消收藏') if self.selected_item and self.is_favorite(self.selected_item) else tr('收藏'))
         self._update_actions()
         self._show_preview(self.library_preview, item_key(self.selected_item) if self.selected_item else None)
 
@@ -933,18 +1205,18 @@ class EditorWindow(QMainWindow):
         if not hasattr(self, 'bag_table'):
             return
         query = self.bag_search.text().strip().casefold()
-        keys = self.owned.keys() | (self.draft.changed_keys if self.draft else set())
-        keys = [k for k in keys if (k[0] != 'goods' or self.owned.get(k, {}).get('quantity', 0) > 0 or k in self.draft.changed_keys)
+        changed = self.draft.changed_keys if self.draft else set()
+        keys = self.owned.keys() | changed
+        keys = [k for k in keys if (k[0] != 'goods' or self.owned.get(k, {}).get('quantity', 0) > 0 or k in changed)
                 and self._matches(self._definition(k), query)]
         self.bag_rows = sorted(keys, key=lambda k: (tr(CATEGORIES[k[0]]), self._definition(k).get('name', k[1])))
         self.bag_table.blockSignals(True)
         self.bag_table.setRowCount(len(keys))
         selected_row = -1
-        changed = self.draft.changed_keys if self.draft else set()
         for row, key in enumerate(self.bag_rows):
             item, record = self._definition(key), self.owned.get(key)
             state = tr('已移出') if not record else tr('新增') if key not in self.draft.original else tr('已修改') if key in changed else ''
-            value = '—' if not record else f"+{record['level']}" if key[0] in ('weapon', 'phantom', 'accessory') else tr('{0} 次', record['quantity']) if key[0] == 'medicine' else tr('已解锁') if key[0] == 'appearance' else str(record['quantity'])
+            value = '—' if not record else f"+{record['level']}" if key[0] in ('weapon', 'phantom', 'accessory') else tr('{0} 次', record['quantity']) if key[0] == 'medicine' else tr('当前穿着') if record.get('wearing') else tr('衣柜记录') if key[0] == 'appearance' else str(record['quantity'])
             for col, text in enumerate([item.get('name', item['id']), value, state, item['id']]):
                 cell = QTableWidgetItem(text)
                 cell.setToolTip(item['id'])
@@ -978,6 +1250,8 @@ class EditorWindow(QMainWindow):
         self._typing = False
         key = self.bag_selected
         record = self.owned.get(key)
+        self.wear_button.setVisible(bool(record and key[0] == 'appearance'))
+        self.wear_button.setText(tr('当前穿着') if record and record.get('wearing') else tr('设为当前穿着'))
         self._show_preview(self.backpack_preview, key)
         self.editor.setVisible(bool(record) and key[0] != 'appearance')
         if not record:
@@ -1007,7 +1281,7 @@ class EditorWindow(QMainWindow):
         self.quantity_field.setEnabled(not medicine or bool(slots))
         for widget in (self.quantity_spin, self.level_spin, self.medicine_slot):
             widget.blockSignals(False)
-        note = tr('游戏载入时可能补满次数；换栏会将被替换药品的次数归零。') if medicine else tr('完整服装解锁属于账号全局衣柜。') if key[0] == 'appearance' else tr('直接改为目标值，完成后点击右上角保存。')
+        note = tr('游戏载入时可能补满次数；换栏会将被替换药品的次数归零。') if medicine else tr('穿着选择会影响同一存档的所有进度槽。') if key[0] == 'appearance' else tr('直接改为目标值，完成后点击右上角保存。')
         self.bag_note.setText(note)
         self._update_actions()
         self._reveal_timer.start(0)
@@ -1098,6 +1372,8 @@ class EditorWindow(QMainWindow):
         if self._typing and self.bag_selected:
             changed.add(self.bag_selected)
         count = len(changed)
+        if not count:
+            self.wait_for_game.stop()
         self.changes_label.setText(tr('有 {0} 处修改', count) if count else tr('已保存') if self.draft else tr('尚未打开存档'))
         dirty = bool(count)
         if self.changes_label.property('dirty') != dirty:
@@ -1113,7 +1389,13 @@ class EditorWindow(QMainWindow):
         selected_editable = bool(ready and item and self.session.can_edit(self.slot_name(), item['category']))
         self.add_button.setEnabled(ready and bool(item and item.get('supported', True)) and (present or selected_editable))
         bag_editable = bool(ready and self.bag_selected and self.session.can_edit(self.slot_name(), self.bag_selected[0]))
-        self.remove_button.setEnabled(bag_editable and self.bag_selected in self.owned)
+        wearing = self.owned.get(self.bag_selected, {}).get('wearing')
+        self.wear_button.setEnabled(bool(bag_editable and not wearing))
+        self.remove_button.setEnabled(bag_editable and self.bag_selected in self.owned and not wearing)
+        self.home.setEnabled(ready)
+        self.home_button.setEnabled(ready)
+        self.compare_action.setEnabled(ready)
+        self.home_button.setText(tr('打开背包') if self.pages.currentIndex() else tr('收集总览'))
         self.editor.setEnabled(bag_editable)
         self.advanced_action.setEnabled(ready and any(self.session.can_edit(self.slot_name(), c) for c in CATEGORIES if c != 'all'))
         if ready and self.bag_selected and not bag_editable:
@@ -1171,13 +1453,16 @@ class EditorWindow(QMainWindow):
                       on_error=self._offer_save_reload)
 
     def _offer_save_reload(self, error):
+        if isinstance(error, GameRunningError) and self.draft and self.draft.changed_keys:
+            self.wait_for_game.start()
+            self.status.setText(tr('退出游戏后将自动核对最新进度，草稿不会自动写入。'))
         if not isinstance(error, SaveChangedError):
             return False
         dialog = QMessageBox(self)
         dialog.setIcon(QMessageBox.Icon.Warning)
         dialog.setWindowTitle(tr('存档已更新'))
         dialog.setText(translate_message(str(error)))
-        dialog.setInformativeText(tr('请先完全退出游戏。重新读取成功后，本次未保存的修改将被清除，请按最新进度重新调整。'))
+        dialog.setInformativeText(tr('重新读取会保留无冲突的修改。冲突项使用最新进度，原草稿目标可在详情中查看。'))
         reload_button = dialog.addButton(tr('重新读取存档'), QMessageBox.ButtonRole.AcceptRole)
         keep_button = dialog.addButton(tr('保留当前修改'), QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(keep_button)
@@ -1202,7 +1487,7 @@ class EditorWindow(QMainWindow):
             self.run_task(tr('正在导出背包副本…'), lambda: session.export(slot, operations, path),
                           lambda result: self.status.setText(tr('副本已导出，当前源文件未写入。')))
 
-    def scan_map_collection(self):
+    def scan_map_collection(self, _=False, *, region=None):
         if self.busy or not self.draft or not self.catalog:
             return
         from .map_collection import scan_collection
@@ -1210,11 +1495,11 @@ class EditorWindow(QMainWindow):
         def start():
             session, slot, catalog = self.session, self.slot_name(), self.catalog
             self.run_task(tr('正在扫描地图收集…'), lambda: scan_collection(session, slot, catalog),
-                          lambda report: self._show_map_collection(session, slot, catalog, report))
+                          lambda report: self._show_map_collection(session, slot, catalog, report, region))
 
         self._resolve_changes(start)
 
-    def _show_map_collection(self, session, slot, catalog, report):
+    def _show_map_collection(self, session, slot, catalog, report, region=None):
         from .map_collection import apply_collection
         names = {'bells': tr('铃铛'), 'weapons': tr('武器及影之武装'), 'equipment': tr('饰品及药瓶'),
                  'challenges': tr('挑战地点'), 'amber': tr('杀气琥珀碎片'), 'blackstone': tr('黑石碎片'),
@@ -1237,7 +1522,7 @@ class EditorWindow(QMainWindow):
         selector.addItem(tr('全部地图'), None)
         for scope in regions:
             selector.addItem(maps.get(scope, scope), scope)
-        selector.setCurrentIndex(max(0, selector.findData(report['current_region'])))
+        selector.setCurrentIndex(max(0, selector.findData(region or report['current_region'])))
         layout.addWidget(selector)
         summary = label('', 'muted', True)
         layout.addWidget(summary)
@@ -1272,17 +1557,20 @@ class EditorWindow(QMainWindow):
                 for region in regions:
                     totals = scopes[region]['totals'].values()
                     current, total = map(sum, zip(*totals))
-                    counts.append(f'{maps.get(region, region)}   {current}/{total}')
+                    counts.append(f'{maps.get(region, region)}   {current}/{total}    {percent(current, total)}')
             else:
                 counts = [f'{names[key]}   {current}/{total}' for key, (current, total) in selected['totals'].items()]
-            messages, blocks = [], ['\n'.join(counts)]
+            completed, maximum = totals_for_scope(selected)
+            messages, blocks = [tr('收集进度 {0} / {1}    {2}', completed, maximum, percent(completed, maximum))], ['\n'.join(counts)]
             if fixable:
                 messages.append(tr('可补齐 {0} 项。碎片只补地图领取记录，背包数量保持原样。', len(fixable)))
                 blocks.append(details(tr('可补齐的项目'), fixable))
             if unresolved:
                 messages.append(tr('有 {0} 项需在游戏里处理，或当前存档暂不支持自动补齐。', len(unresolved)))
                 blocks.append(details(tr('需另行处理的项目'), unresolved))
-            summary.setText('\n'.join(messages) if messages else tr('所选地图收集已齐全。'))
+            if not fixable and not unresolved:
+                messages.append(tr('所选地图收集已齐全。'))
+            summary.setText('\n'.join(messages))
             results.setPlainText('\n\n'.join(blocks))
             fill.setEnabled(bool(fixable))
 
@@ -1321,7 +1609,7 @@ class EditorWindow(QMainWindow):
         self._stage(op, key)
 
     def show_backups(self):
-        root = local_dir() / 'backups'
+        root = self.session.backup_dir if self.session else local_dir() / 'backups'
         dialog = QDialog(self)
         dialog.setWindowTitle(tr('备份与恢复'))
         dialog.resize(720, 430)
@@ -1336,7 +1624,7 @@ class EditorWindow(QMainWindow):
                     metadata = json.loads(candidate.with_suffix('.json').read_text(encoding='utf8'))
                     if Path(metadata['source_path']).resolve() == self.session.save_path:
                         backups.append(candidate)
-                except (OSError, ValueError, KeyError):
+                except (OSError, ValueError, KeyError, TypeError):
                     continue
         backups.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         for path in backups:
@@ -1344,8 +1632,9 @@ class EditorWindow(QMainWindow):
                 metadata = json.loads(path.with_suffix('.json').read_text(encoding='utf8'))
                 title = metadata.get('created_at', path.stem)
             except (OSError, ValueError):
-                title = path.stem
-            item = QListWidgetItem(tr('保存前备份 · {0}', title))
+                metadata, title = {}, path.stem
+            caption = tr('恢复前备份 · {0}', title) if metadata.get('purpose') == 'before-restore' else tr('保存前备份 · {0}', title)
+            item = QListWidgetItem(caption)
             item.setData(Qt.ItemDataRole.UserRole, str(path))
             items.addItem(item)
         if backups:
@@ -1366,11 +1655,8 @@ class EditorWindow(QMainWindow):
                 return
             path = selected.data(Qt.ItemDataRole.UserRole)
             dialog.accept()
-            def start():
-                self.run_task(tr('正在恢复备份…'), lambda: self.session.restore(path),
-                    lambda result: (self._new_draft(self.slot_name()), self.status.setText(tr('备份已恢复。'))))
-            self._resolve_changes(start)
-        restore_button = button(tr('恢复所选备份'), restore)
+            self._show_comparison(path, True)
+        restore_button = button(tr('预览与恢复'), restore)
         restore_button.setEnabled(bool(backups and self.session and not self.session.read_only))
         row.addWidget(restore_button)
         layout.addLayout(row)
@@ -1389,7 +1675,7 @@ class EditorWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._finish_edit()
-        if self.icons_loading and not self.busy:
+        if (self.icons_loading or self.update_worker or self._workers) and not self.busy:
             self._icon_cancel.set()
             if not self.pool.waitForDone(5000):
                 self.status.setText(tr('正在结束图标准备，请稍后再关闭。'))

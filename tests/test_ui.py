@@ -768,3 +768,144 @@ def test_future_format_read_only_disables_all_edit_controls(opened):
     select_bag(opened, 'goods', 'Material')
     assert not opened.editor.isEnabled() and not opened.remove_button.isEnabled()
     assert not opened.apply_button.isEnabled()
+
+
+def test_dashboard_preview_batch_undo_and_selective_upgrades(opened, monkeypatch):
+    from pbz_editor import map_collection
+    report = {'scopes': {None: {'totals': {'bells': (1, 2)}}, 'a': {'totals': {'bells': (1, 2)}}}}
+    monkeypatch.setattr(map_collection, 'scan_collection', lambda *args: report)
+    opened.toggle_home()
+    assert opened.pages.currentWidget() is opened.home
+    seen = []
+    def choose_batch(dialog):
+        listing = dialog.findChild(ui.QListWidget, 'batchItems')
+        seen.append(listing.count())
+        if len(seen) == 2:
+            for index in range(listing.count()):
+                item = listing.item(index)
+                if '长刀' not in item.text():
+                    item.setCheckState(Qt.CheckState.Unchecked)
+        return ui.QDialog.DialogCode.Accepted
+    monkeypatch.setattr(ui.QDialog, 'exec', choose_batch)
+    opened.home.fill.click()
+    assert len(opened.draft.history) == 1
+    assert ('goods', 'material') not in opened.draft.changed_keys
+    assert ('appearance', 'hair') not in opened.owned
+    assert opened.owned['medicine', 'hulu']['equipped_slots'] == ['top']
+    assert opened.owned['medicine', 'medicine_recover']['quantity'] == 0
+    assert opened.owned['weapon', 'ironblade']['level'] == 2
+    assert opened.home.preview.isEnabled()
+    opened.home.upgrade.click()
+    assert seen == [4, 2]
+    assert opened.owned['weapon', 'ironblade']['level'] == 20
+    assert opened.owned['phantom', 'huoliuxing']['level'] == 0
+    assert len(opened.draft.validated_operations()) == 5
+    opened.undo()
+    assert opened.owned['weapon', 'ironblade']['level'] == 2
+    opened.undo()
+    assert not opened.pending and opened.home.fill.isEnabled()
+    assert opened.session.save_path.read_bytes() == opened.session.source
+
+
+def test_offline_outfit_selection_undo_and_round_trip(opened):
+    session = opened.session
+    a, b = 'Hun_OutFit_YaYu', 'Hun_OutFit_JiGuanMoQu'
+    opened.stage_batch([dict(action='add', category='appearance', id=i) for i in (a, b)])
+    select_bag(opened, 'appearance', a)
+    opened.wear_button.click()
+    assert opened.owned['appearance', a.casefold()]['wearing']
+    select_bag(opened, 'appearance', b)
+    opened.wear_button.click()
+    assert opened.owned['appearance', b.casefold()]['wearing']
+    opened.undo()
+    assert opened.owned['appearance', a.casefold()]['wearing']
+    blocks = [e['block'] for e in session.entries if e['name'] != '__Advanced__']
+    opened.apply_save()
+    wait(opened)
+    advanced = next(e['json'] for e in session.entries if e['name'] == '__Advanced__')
+    wardrobe = advanced['PBZAppearanceComponent']['Hun']
+    assert set(wardrobe['Outfits']) == {a, b} and wardrobe['CurrentOutfit'] == a
+    assert [e['block'] for e in session.entries if e['name'] != '__Advanced__'] == blocks
+    with pytest.raises(EditorError):
+        opened.draft.stage(dict(action='remove', category='appearance', id=a))
+    select_bag(opened, 'appearance', b)
+    opened.wear_button.click()
+    opened.draft.stage(dict(action='remove', category='appearance', id=a))
+    assert opened.draft.validated_operations()[-1]['action'] == 'remove'
+
+
+def test_favorites_persist_and_filter_across_languages(opened, monkeypatch):
+    saved = []
+    monkeypatch.setattr(ui, 'save_settings', lambda settings: saved.append(dict(settings)))
+    choose(opened, 'IronBlade')
+    opened.favorite_button.click()
+    opened.search.clear()
+    opened.favorite_only.setChecked(True)
+    assert [i['id'] for i in opened.visible_items] == ['IronBlade']
+    assert saved[-1]['favorites'] == ['weapon/ironblade']
+    opened.language_combo.setCurrentIndex(opened.language_combo.findData('en-US'))
+    assert opened.favorite_only.isChecked()
+    opened.item_table.selectRow(0)
+    opened.favorite_button.click()
+    assert not opened.visible_items and saved[-1]['favorites'] == []
+    opened.language_combo.setCurrentIndex(opened.language_combo.findData('zh-CN'))
+
+
+def test_after_game_exit_partial_rebase_keeps_independent_changes(opened, monkeypatch):
+    s = opened.session
+    select_bag(opened, 'goods', 'Material')
+    opened.quantity_spin.setValue(6)
+    select_bag(opened, 'weapon', 'IronBlade')
+    opened.level_spin.setValue(5)
+    monkeypatch.setattr('pbz_editor.core._game_processes', lambda _: [1])
+    opened.apply_save()
+    wait(opened)
+    assert opened.wait_for_game.isActive()
+    latest, _ = s._candidate(opened.slot_name(), [
+        {'id': 'Material', 'category': 'goods', 'action': 'set', 'quantity': 8}])
+    s.save_path.write_bytes(latest)
+    monkeypatch.setattr('pbz_editor.core._game_processes', lambda _: [])
+    monkeypatch.setattr(SaveSession, 'open', staticmethod(
+        lambda path, game, _: SaveSession(path, game, s.container, path.read_bytes(), s.local_dir)))
+    opened._check_game_exit()
+    wait(opened)
+    assert opened.owned['goods', 'material']['quantity'] == 8
+    assert opened.owned['weapon', 'ironblade']['level'] == 5
+    assert opened.draft.changed_keys == {('weapon', 'ironblade')}
+    assert '最新 8' in opened.conflict_details and '草稿 6' in opened.conflict_details
+    assert s.save_path.read_bytes() == latest and not s.backup_dir.exists()
+    opened.apply_save()
+    wait(opened)
+    assert opened.owned['goods', 'material']['quantity'] == 8 and not opened.pending
+    assert next(s.backup_dir.glob('*.sav')).read_bytes() == latest
+
+
+def test_preview_old_backup_requires_check_and_preserves_displaced_save(opened, monkeypatch):
+    from pathlib import Path
+    s = opened.session
+    slot = opened.slot_name()
+    old = s.source
+    first = s.apply(slot, [{'id':'Material','category':'goods','quantity':1}])
+    s.apply(slot, [{'id':'Material','category':'goods','quantity':1}])
+    latest = s.source
+    opened.accept_session(s)
+    backup = Path(first['backup_path'])
+    assert s.read_backup(backup)[1]
+    with pytest.raises(EditorError):
+        s.restore(backup, allow_newer=True, preview_hash='changed')
+    previews = []
+    def approve(dialog):
+        assert '3' in dialog.findChild(ui.QPlainTextEdit).toPlainText()
+        confirm = next(b for b in dialog.findChildren(ui.QPushButton) if b.text() == '恢复整个备份')
+        assert not confirm.isEnabled() and s.save_path.read_bytes() == latest
+        dialog.findChild(ui.QCheckBox).setChecked(True)
+        assert confirm.isEnabled()
+        previews.append(dialog.windowTitle())
+        return ui.QDialog.DialogCode.Accepted
+    monkeypatch.setattr(ui.QDialog, 'exec', approve)
+    opened._show_comparison(backup, True)
+    wait(opened)
+    assert previews == ['恢复预览']
+    assert s.save_path.read_bytes() == old
+    assert next(s.backup_dir.glob('*before-restore*.sav')).read_bytes() == latest
+    assert opened.owned['goods','material']['quantity'] == 3

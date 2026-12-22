@@ -45,7 +45,7 @@ def main(argv=None):
     if args.smoke_empty:
         from . import ui
         ui.find_game = lambda: None
-    window = EditorWindow(args.game_dir, args.save, args.catalog, args.oodle_dll, language_code=args.language, auto_language=True)
+    window = EditorWindow(args.game_dir, args.save, args.catalog, args.oodle_dll, language_code=args.language, auto_language=True, start_home=True)
     window.show()
     if args.smoke_empty:
         def empty_ready():

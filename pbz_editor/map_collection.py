@@ -269,9 +269,10 @@ def _points_in_scope(regions, scope):
     return regions[scope].points
 
 
-def scan_collection(session, slot, catalog):
+def scan_collection(session, slot, catalog, *, regions=None):
     data = session._entry(slot)['json']
-    regions = _load_regions(session)
+    if regions is None:
+        regions = _load_regions(session)
 
     def describe(scope):
         totals, fixes, unresolved = _plan(session, slot, data, _points_in_scope(regions, scope), catalog)

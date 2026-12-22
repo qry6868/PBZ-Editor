@@ -17,7 +17,7 @@ body:
     id: editor_version
     attributes:
       label: 编辑器版本 / Editor version
-      placeholder: "例如 / e.g. v0.5.0"
+      placeholder: "例如 / e.g. v0.6.0"
   - type: input
     id: game_build
     attributes:

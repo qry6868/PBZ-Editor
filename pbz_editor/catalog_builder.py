@@ -27,6 +27,30 @@ def row_schema(row):
     return properties
 
 
+def weapon_properties(raw, names, goods):
+    """Read only unambiguous upgrade-array headers and single-unit soul requirements."""
+    result = {}
+    starts = re.finditer(rb'\x80\x15[\x10\x18]\0{5}[\x00-\x02]\0{3}', raw)
+    counts = [struct.unpack_from('<I', raw, m.start() - 4)[0] for m in starts if m.start() >= 4]
+    steps = [n for n in counts if n in (9, 59)]
+    if len(steps) == 1:
+        result['upgrade_steps'] = steps[0]
+    materials = set()
+    for index, name in enumerate(names):
+        if name != 'TU' and not name.startswith('TU_'):
+            continue
+        for match in re.finditer(re.escape(struct.pack('<I', index)), raw):
+            if match.start() + 12 > len(raw):
+                continue
+            number, quantity = struct.unpack_from('<II', raw, match.start() + 4)
+            ident = name if not number else f'{name}_{number - 1}'
+            if quantity == 1 and ident in goods:
+                materials.add(ident)
+    if len(materials) == 1:
+        result['soul_material'] = materials.pop()
+    return result
+
+
 def build_catalog(store, zh, en, expected, layouts=None, tolerant=False):
     lookup = {path.casefold(): path for path in store.files}
     items, coverage, unavailable = {}, [], {}
@@ -47,6 +71,12 @@ def build_catalog(store, zh, en, expected, layouts=None, tolerant=False):
             # Validate the entire category before accepting any of its rows.
             parsed = [item_metadata(row, category, source, zh, en)
                       for row in rows if row['id'] not in ('None', '')]
+            if category in ('weapon', 'phantom') and all('raw' in row for row in rows):
+                names, _ = name_batch(data)
+                goods = {i['id'] for i in items.values() if i['category'] == 'goods'}
+                valid = (row for row in rows if row['id'] not in ('None', ''))
+                for item, row in zip(parsed, valid):
+                    item.update(weapon_properties(row['raw'], names, goods))
         except (ValueError, KeyError, IndexError, struct.error, OSError) as error:
             if not tolerant:
                 raise
@@ -194,8 +224,10 @@ def item_metadata(row,category,source,zh,en):
     item={'id':row['id'],'name':display,'name_en':english_name,'raw_name':raw_name,'category':category,'subcategory':subcategory,'description':description,'effects':[plain_text(x) for x in effect_descriptions[:8]],'max_level':max_level,'source':source,'row_name':row['row_name'],'experimental':experimental or part,'verification':'native_schema_verified_runtime_untested' if outfit else 'catalog_verified','supported':not part,'scope':'global' if outfit else 'slot','unsupported_reason':'模型、头发等外观组成资产，不是可解锁套装' if part else '', 'evidence':{'row_start':row['start'],'row_end':row['end'],'id_offset':row['id_offset'],'name_key':name_key}}
     item['description_en']=description_en
     if outfit:
-        from .core import KNOWN_OUTFITS
-        if row['id'] not in KNOWN_OUTFITS:
+        from .core import KNOWN_OUTFITS, OUTFIT_VARIANT
+        if row['id'].casefold() == OUTFIT_VARIANT:
+            item.update(experimental=True, outfit_variant=True)
+        elif row['id'] not in KNOWN_OUTFITS:
             item['supported'] = False
             item['unsupported_reason'] = '该服装尚未验证解锁规则，仅供浏览。'
     if category=='accessory':

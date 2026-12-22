@@ -6,11 +6,17 @@
 
 Edit your inventory, fill gaps in map collections, and check or unlock Steam achievements in one app. Free and open source for Windows x64, with English and Simplified Chinese interfaces.
 
-**[Download PBZ Editor v0.5.0 for Windows](https://github.com/qry6868/PBZ-Editor/releases/download/v0.5.0/PBZ-Editor-0.5.0-windows-x64.zip)** · [Release notes and checksums](https://github.com/qry6868/PBZ-Editor/releases/tag/v0.5.0)
+**[Windows downloads and release notes](https://github.com/qry6868/PBZ-Editor/releases)**
 
 Extract the entire archive and run `PBZ-Editor.exe`. If you used the standalone achievement tool, you can now click **Steam achievements** in the toolbar.
 
-**v0.5.0 preview** fixes read-only weapon categories in saves that omit base weapon grades. After a game update, the editor compares the new item tables with the previous catalog on your computer. When it detects additions, select **New items only** in the sidebar.
+**v0.6.0 Overview** shows missing equipment and progress for eight map regions. Click a region for details. Open **Inventory** to edit individual items or mark favorites.
+
+- **Missing gear.** Review one category or choose **Add all missing**. Bulk actions skip internal variants and quest items. Map totals use saved pickups for the current cycle.
+- **Max upgrades.** Select owned weapons and review targets based on upgrade data and reacquisition counts. Higher grades and tempering are preserved. Check **Tempering materials** for shortages.
+- **Outfits.** Add an outfit, select it on the right and click **Wear**. All slots share the wardrobe. Wulin Legend and Blood-Steel Form can be edited offline. In-game visibility still needs testing.
+- **Save and restore.** Undo a whole batch or review changes before saving. **Compare saves** shows slot, inventory and map differences. Restoring replaces the entire file after a new backup.
+- **Updates.** Open **More** to check manually or enable startup checks. This option is off by default. It queries public GitHub releases without sending save data. The sidebar shows **New items only** after detecting additions to your game catalog.
 
 The project started with a missed accessory, **Arrowward**. The example below shows how to add it to your inventory.
 
@@ -32,7 +38,7 @@ These are captures of the actual app using a generated demo inventory. The file 
 
 ## Give it a try
 
-1. Download `PBZ-Editor-0.5.0-windows-x64.zip`, **extract the whole archive**, and exit the game to the desktop.
+1. Download `PBZ-Editor-0.6.0-windows-x64.zip`, **extract the whole archive**, and exit the game to the desktop.
 2. Run `PBZ-Editor.exe`. It usually finds the game and save for you. If it doesn't, choose them manually; if several accounts appear, pick your own progress.
 3. Search the item library by name, or browse by category and map. Select an item and click **Add to inventory**.
 4. Adjust its quantity or level on the right, then click **Save changes** in the top corner.
@@ -41,7 +47,7 @@ No Python installation or manual DLL setup needed. The first launch takes a litt
 
 Switch between **简体中文 / English** at the top. Pending edits stay with you, and the app remembers your language next time.
 
-If the editor says the save file changed, exit the game and choose **Reload save**. Once it opens, check the selected progress and make your changes again. Choose **Keep current edits** if you want to review your draft first.
+After a blocked save attempt, close the game. The editor will check for new progress. If prompted, choose **Reload save**. Independent edits stay in the draft. Conflicts keep the latest progress. Review the original targets before saving.
 
 ## Steam achievements
 
@@ -63,7 +69,7 @@ A few things to keep in mind:
 
 - **Adding a quest item doesn't complete its quest.** The editor doesn't replay story events.
 - **Medicine uses still follow the game's rules.** Loading may refill them, so arbitrary counts aren't guaranteed to stay exactly as entered.
-- A map association isn't necessarily the only place to get an item. Full outfits unlock in the account wardrobe.
+- A map association isn't necessarily the only place to get an item. Full outfits are recorded in the shared wardrobe.
 
 Five sample categories passed a game load, manual save, exit and readback in v0.2.0. For v0.3.1, we tested conflict recovery on an isolated save from Steam build **26367565** and confirmed the updated Blackstone fragment count in the game inventory. [Validation scope and limits](docs/validation.en.md)
 

@@ -27,6 +27,10 @@ class EditorError(ValueError):
     """A user-readable failure which leaves the input save unchanged."""
 
 
+class GameRunningError(EditorError):
+    pass
+
+
 class SaveChangedError(EditorError):
     """The save on disk no longer matches the open snapshot."""
 
@@ -40,10 +44,11 @@ CATEGORY_FIELDS = {
     "accessory": "AccessoryInfos",
     "medicine": "MedicineInfos",
 }
+OUTFIT_VARIANT = 'hun_outfit_climax_hat'
 KNOWN_OUTFITS = {
     'Hun_OutFit_Default', 'Hun_OutFit_Climax', 'Hun_OutFit_MoTian',
-    'Hun_OutFit_YaYu', 'Hun_OutFit_FengXue', 'Hun_OutFit_ZhuiMing',
-    'Hun_OutFit_GuYou', 'Hun_OutFit_JiGuanMoQu', 'Hun_OutFit_Climax_Hat',
+    'Hun_OutFit_YaYu', 'Hun_OutFit_JiGuanMoQu', 'Hun_OutFit_FengXue', 'Hun_OutFit_ZhuiMing',
+    'Hun_OutFit_GuYou', 'Hun_OutFit_Climax_Hat',
 }
 MEDICINE_BASE_CAPACITY = {
     'Hulu': 2, 'GuiShen': 2, 'RongQi': 1, 'NingFengDan': 2,
@@ -673,7 +678,16 @@ def edit_appearance(raw: bytes, operations: list[dict]) -> tuple[bytes, list[dic
         key = next((key for key in records if key.casefold() == canonical.casefold()),canonical)
         before = copy.deepcopy(records.get(key))
         path = root_path + [key]
+        active_path = root_path[:-1] + ['CurrentOutfit']
+        try:
+            active = editor.node(active_path).value
+        except KeyError:
+            active = ''
+        if not isinstance(active, str):
+            raise EditorError('账号衣柜的保存结构异常。')
         if action == 'remove':
+            if active.casefold() == canonical.casefold():
+                raise EditorError('请先换上另一套服装，再移除当前穿着。')
             if key in records:
                 editor.remove(path)
             after = None
@@ -681,11 +695,15 @@ def edit_appearance(raw: bytes, operations: list[dict]) -> tuple[bytes, list[dic
             if before is not None and not isinstance(before,dict):
                 raise EditorError('已有服装记录的结构异常。')
             after = copy.deepcopy(before) if before else {}
-            after['HasRedPoint'] = True
             if before is None:
-                editor.set(path,after)
-            else:
-                editor.set(path+['HasRedPoint'],True)
+                after['HasRedPoint'] = True
+                editor.set(path, after)
+            if operation.get('wear') is True:
+                editor.set(active_path, canonical)
+                if active.casefold() != canonical.casefold():
+                    changes.append({'action': 'wear', 'id': canonical, 'category': 'appearance',
+                                    'before': active, 'after': canonical, 'scope': 'global',
+                                    'slot': '__Advanced__', 'path': '.'.join(active_path)})
         changes.append({'action':action,'id':key,'category':'appearance','name':operation.get('name',key),
                         'before':before,'after':after,'scope':'global','slot':'__Advanced__',
                         'path':'.'.join(path),'note':'账号衣柜拥有记录；实际可用性还受游戏的套装类型、剧情及权益检查影响。'})
@@ -849,12 +867,14 @@ class SaveSession:
                 items.append(item)
         advanced = next((e['json'] for e in self.entries if e['name']=='__Advanced__'),{})
         outfits = advanced
-        for field in ('PBZAppearanceComponent', 'Hun', 'Outfits'):
+        for field in ('PBZAppearanceComponent', 'Hun'):
             outfits = outfits.get(field, {}) if isinstance(outfits, dict) else {}
+        active = str(outfits.get('CurrentOutfit', '')).casefold() if isinstance(outfits, dict) else ''
+        outfits = outfits.get('Outfits', {}) if isinstance(outfits, dict) else {}
         for item_id,record in (outfits.items() if isinstance(outfits, dict) else []):
             if not isinstance(record, dict):
                 continue
-            items.append({'id':item_id,'category':'appearance','quantity':1,'level':0,'record':copy.deepcopy(record),'scope':'global'})
+            items.append({'id':item_id,'category':'appearance','quantity':1,'level':0,'record':copy.deepcopy(record),'scope':'global', 'wearing': item_id.casefold() == active})
         return items
 
     def _edit_plan(self, slot: str, operations: list[dict]):
@@ -991,7 +1011,7 @@ class SaveSession:
 
     def _apply_candidate(self, slot, make_candidate, *, running_message=None):
         if _game_processes(self.game_dir):
-            raise EditorError(running_message or "游戏仍在运行。请完全退出游戏到桌面，再点击保存存档。")
+            raise GameRunningError(running_message or "游戏仍在运行。请完全退出游戏到桌面，再点击保存存档。")
         self._check_source()
         candidate, changes = make_candidate()
         if candidate == self.source:
@@ -1001,7 +1021,7 @@ class SaveSession:
         backup = self._backup(self.source, "before-edit", output_hash)
         self._check_source()
         if _game_processes(self.game_dir):
-            raise EditorError("游戏在验证期间启动，已取消写入；备份已保留。")
+            raise GameRunningError("游戏在验证期间启动，已取消写入；备份已保留。")
         self._atomic_write(self.save_path, candidate, self.source_sha256)
         self.source, self.source_sha256 = candidate, output_hash
         self.entries = self.container.decode(candidate)
@@ -1009,24 +1029,35 @@ class SaveSession:
         return {"destination": str(self.save_path), "backup_path": str(backup), "sha256": output_hash,
                 "slot": slot, "operation_count": len(changes), 'affected_slots':list(dict.fromkeys(c['slot'] for c in changes)), "file_verified": True, "game_runtime_verified": False}
 
-    def restore(self, backup_path: str | Path, allow_newer: bool = False) -> dict:
+    def read_backup(self, backup_path):
+        backup = Path(backup_path).resolve()
+        try:
+            metadata = json.loads(backup.with_suffix(".json").read_text(encoding="utf8"))
+            if not isinstance(metadata, dict) or backup.stat().st_size > MAX_FILE_BYTES:
+                raise ValueError()
+            data = backup.read_bytes()
+            if sha256(data) != metadata.get("sha256") or Path(metadata.get("source_path", "")).resolve() != self.save_path:
+                raise EditorError("备份内容或目标路径与备份记录不符。")
+        except EditorError:
+            raise
+        except (OSError, TypeError, ValueError) as exc:
+            raise EditorError("未找到对应备份记录，无法验证恢复来源。") from exc
+        snapshot = SaveSession(backup, self.game_dir, self.container, data, self.local_dir)
+        if snapshot.read_only or not snapshot.slots:
+            raise EditorError('此存档格式尚未验证写入，当前仅可查看。')
+        return snapshot, metadata.get("expected_current_sha256") != self.source_sha256
+
+    def restore(self, backup_path: str | Path, allow_newer: bool = False, *, preview_hash=None) -> dict:
         if self.read_only:
             raise EditorError('此存档格式尚未验证写入，当前仅可查看。')
         if _game_processes(self.game_dir):
             raise EditorError("请先退出游戏再恢复备份。")
-        backup = Path(backup_path).resolve()
-        try:
-            metadata = json.loads(backup.with_suffix(".json").read_text(encoding="utf8"))
-        except (OSError, ValueError) as exc:
-            raise EditorError("未找到对应备份记录，无法验证恢复来源。") from exc
-        data = backup.read_bytes()
-        if sha256(data) != metadata.get("sha256") or Path(metadata.get("source_path", "")).resolve() != self.save_path:
+        snapshot, newer = self.read_backup(backup_path)
+        if preview_hash is not None and snapshot.source_sha256 != preview_hash:
             raise EditorError("备份内容或目标路径与备份记录不符。")
-        self.container.decode(data)
-        if data[4] != 3:
-            raise EditorError('此存档格式尚未验证写入，当前仅可查看。')
+        data = snapshot.source
         self._check_source()
-        if self.source_sha256 != metadata.get("expected_current_sha256") and not allow_newer:
+        if newer and not allow_newer:
             raise EditorError("此备份之后已有新进度。默认不会覆盖；请明确选择允许放弃新进度。")
         displaced = self._backup(self.source, "before-restore", sha256(data))
         if _game_processes(self.game_dir):

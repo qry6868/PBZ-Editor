@@ -1,13 +1,15 @@
-PBZ Editor 0.5.0 — Start here
+PBZ Editor 0.6.0 — Start here
 简体中文: START-HERE.txt
 
 1. Extract the complete archive. Keep the EXE and _internal folder together.
 2. Exit the game to the desktop and run PBZ-Editor.exe. No Python or administrator rights needed.
 3. Game and save detection is automatic. If needed, select the game root containing platform/steam/PBZ.exe.
-4. Find an item → Add to backpack → Adjust values on the right → Save.
+4. Review gear and maps in Overview or open Inventory. Review edits before clicking Save changes.
 5. Switch 简体中文 / English at the top. Backups are created before saving; use Backups to view or restore them.
 
-If the save file changed, exit the game and choose Reload save. Once it opens, make your changes again using the updated progress.
+Reload keeps independent edits. Review conflicts before saving. Preview backups before restoring all slots.
+Select an outfit and click Wear. Wardrobe and worn outfit are shared across slots.
+Startup update checks are optional and can be enabled under More.
 Open Map collection from the toolbar to check for gaps. Choose one region or All maps, review the results and select Fill and save.
 After a game update, choose New items only if the editor detects additions to the previous local catalog.
 Sign in to Steam and open Steam achievements. Review the account and selected entries, then click Unlock selected and confirm.
